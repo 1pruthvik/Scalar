@@ -1,7 +1,6 @@
 """Symmetric per-message ratcheting session with replay window and recipient binding."""
 import hashlib
 import hmac
-from typing import Dict, Optional, Set
 
 from trustledger.crypto.aead import AEADCipher, AssociatedData
 from trustledger.crypto.suites import CipherSuite
@@ -11,7 +10,6 @@ REPLAY_WINDOW_SIZE = 128
 
 class RatchetError(ValueError):
     """Raised on ratcheting, replay, or decryption authentication errors."""
-    pass
 
 
 class SymmetricRatchetSession:
@@ -41,7 +39,7 @@ class SymmetricRatchetSession:
         self.send_seq = 0
         self.recv_seq_max = -1
         self._replay_window = 0  # 128-bit bitmap
-        self._seen_message_ids: Set[str] = set()
+        self._seen_message_ids: set[str] = set()
         self._max_seen_ids = 5000
 
     def _step_chain(self, chain: bytearray, label: bytes) -> bytes:
@@ -57,7 +55,7 @@ class SymmetricRatchetSession:
         message_id: str,
         chunk_index: int = 0,
         chunk_count: int = 1,
-        total_length: Optional[int] = None,
+        total_length: int | None = None,
     ) -> bytes:
         """Derive per-message key, encrypt payload, and delete message key."""
         msg_key = self._step_chain(self._send_chain, b"send")

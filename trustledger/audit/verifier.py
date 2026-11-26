@@ -1,7 +1,7 @@
 """Offline audit log verifier reporting exact failure codes."""
 import json
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any
 
 import pqcrypto.sign.ml_dsa_65 as ml_dsa
 
@@ -11,13 +11,13 @@ from trustledger.keys.backup import compute_merkle_root
 GENESIS_HASH = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
 
 
-class VerifyLogResult(Tuple[bool, str, Optional[Dict[str, Any]]]):
+class VerifyLogResult(tuple[bool, str, dict[str, Any] | None]):
     pass
 
 
-def verify_log(log_path: Path, signer_pk: bytes) -> Tuple[bool, str, Optional[Dict[str, Any]]]:
+def verify_log(log_path: Path, signer_pk: bytes) -> tuple[bool, str, dict[str, Any] | None]:
     """Verify log integrity offline using only the signer's public key.
-    
+
     Returns:
         (passed, reason_code, offending_record)
         Reason codes: OK, BAD_SIG, HASH_BREAK, SEQ_GAP, CHECKPOINT_MISMATCH, TRUNCATED, UNKNOWN_SIGNER
@@ -32,7 +32,7 @@ def verify_log(log_path: Path, signer_pk: bytes) -> Tuple[bool, str, Optional[Di
 
     expected_seq = 1
     expected_prev_hash = GENESIS_HASH
-    accumulated_hashes: List[str] = []
+    accumulated_hashes: list[str] = []
 
     for line_idx, line in enumerate(lines, start=1):
         line = line.strip()

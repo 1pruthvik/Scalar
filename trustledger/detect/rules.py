@@ -1,13 +1,11 @@
 """Explainable detection rules and robust non-parametric statistics (Median/MAD)."""
-import datetime
-from typing import Any, Dict, List, Optional, Set, Tuple
 
 from trustledger.detect.adapters.approvals_adapter import ApprovalRecord
 from trustledger.detect.clock import parse_iso_to_epoch_ms
 from trustledger.detect.models import Alert, AlertSeverity, NormalizedEvent
 
 
-def compute_median(values: List[float]) -> float:
+def compute_median(values: list[float]) -> float:
     if not values:
         return 0.0
     sorted_v = sorted(values)
@@ -18,7 +16,7 @@ def compute_median(values: List[float]) -> float:
     return (sorted_v[mid - 1] + sorted_v[mid]) / 2.0
 
 
-def compute_mad(values: List[float], median: Optional[float] = None) -> float:
+def compute_mad(values: list[float], median: float | None = None) -> float:
     """Median Absolute Deviation (MAD), a robust scale estimator for heavy-tailed traffic."""
     if not values:
         return 0.0
@@ -30,11 +28,11 @@ def compute_mad(values: List[float], median: Optional[float] = None) -> float:
 class RuleEvaluator:
     """Evaluates explainable deterministic detection rules."""
 
-    def __init__(self, approvals: Dict[str, ApprovalRecord]):
+    def __init__(self, approvals: dict[str, ApprovalRecord]):
         self.approvals = approvals
-        self.unapproved_role_changes: Dict[str, NormalizedEvent] = {}  # session_id -> event
-        self.denied_unexpected_edges: Dict[str, List[NormalizedEvent]] = {}  # session/flow -> events
-        self.revoked_subjects: Set[str] = set()
+        self.unapproved_role_changes: dict[str, NormalizedEvent] = {}  # session_id -> event
+        self.denied_unexpected_edges: dict[str, list[NormalizedEvent]] = {}  # session/flow -> events
+        self.revoked_subjects: set[str] = set()
 
         # Dynamic expansion from approvals scopes
         known_targets = {"identity", "catalog", "reports"}
@@ -44,7 +42,7 @@ class RuleEvaluator:
         self.known_targets = known_targets
 
         # Baseline expected service edges
-        self.known_service_edges: Set[Tuple[str, str]] = {
+        self.known_service_edges: set[tuple[str, str]] = {
             ("portal", "identity"),
             ("portal", "catalog"),
             ("portal", "reports"),
@@ -54,7 +52,7 @@ class RuleEvaluator:
             ("reports", "catalog"),
         }
 
-    def evaluate_privilege_change(self, event: NormalizedEvent) -> Optional[Alert]:
+    def evaluate_privilege_change(self, event: NormalizedEvent) -> Alert | None:
         """R-PRIV-1, R-PRIV-2, R-PRIV-3, R-PRIV-5."""
         if event.action == "revoke_role":
             self.revoked_subjects.add(event.actor)
@@ -129,7 +127,7 @@ class RuleEvaluator:
 
         return None
 
-    def evaluate_lateral_movement_candidate(self, event: NormalizedEvent) -> Optional[Alert]:
+    def evaluate_lateral_movement_candidate(self, event: NormalizedEvent) -> Alert | None:
         """R-LAT-1 & R-LAT-2: Group unexpected denied service edges into candidate sequences."""
         # Check if target is a known node/service for this source
         is_known_edge = (event.source_service, event.target_service) in self.known_service_edges

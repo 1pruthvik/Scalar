@@ -2,7 +2,6 @@
 import hashlib
 import struct
 from enum import Enum
-from typing import Dict, List, NamedTuple, Optional, Tuple
 
 from trustledger.crypto.fec import ChunkFEC
 
@@ -29,17 +28,17 @@ class ResilientChannel:
         self.fec = ChunkFEC(k_data, m_parity)
         self.max_retries = max_retries
 
-    def prepare_message_packets(self, message_id: str, payload: bytes) -> List[bytes]:
+    def prepare_message_packets(self, message_id: str, payload: bytes) -> list[bytes]:
         """Split into chunks and encode into FEC-protected packet frames with per-chunk integrity tags."""
         chunks = self.fec.chunk_payload(payload)
-        packets: List[bytes] = []
+        packets: list[bytes] = []
 
         orig_count = len(chunks)
         remainder = orig_count % self.k
         if remainder != 0:
             chunks.extend([b""] * (self.k - remainder))
 
-        whole_msg_hash = hashlib.sha256(payload).digest()
+        hashlib.sha256(payload).digest()
 
         for group_idx in range(0, len(chunks), self.k):
             group_data = chunks[group_idx : group_idx + self.k]
@@ -66,12 +65,12 @@ class ResilientChannel:
 
     def receive_and_assemble(
         self,
-        received_packets: List[bytes],
+        received_packets: list[bytes],
         expected_message_id: str,
         total_length: int,
-    ) -> Tuple[bool, Optional[bytes], Optional[DeliveryFailureReason]]:
+    ) -> tuple[bool, bytes | None, DeliveryFailureReason | None]:
         """Reorder, verify per-chunk integrity, decode FEC, and reconstruct full message."""
-        groups: Dict[int, Dict[int, bytes]] = {}
+        groups: dict[int, dict[int, bytes]] = {}
 
         for p in received_packets:
             if len(p) < HEADER_SIZE:
@@ -96,7 +95,7 @@ class ResilientChannel:
         total_chunks_approx = (total_length + 16383) // 16384 if total_length > 0 else 1
         expected_groups = (total_chunks_approx + self.k - 1) // self.k
 
-        assembled_chunks: List[bytes] = []
+        assembled_chunks: list[bytes] = []
 
         for g in range(expected_groups):
             if g not in groups or len(groups[g]) < self.k:

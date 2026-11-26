@@ -1,6 +1,6 @@
 """Default-deny attribute and RBAC authorization policy engine with signed change records."""
 import datetime
-from typing import Any, Dict, List, NamedTuple, Optional, Set
+from typing import NamedTuple
 
 
 class PolicyRule(NamedTuple):
@@ -17,7 +17,7 @@ class SignedChangeApproval(NamedTuple):
     subject: str
     operation: str
     role: str
-    scope: List[str]
+    scope: list[str]
     valid_from_utc: str
     valid_until_utc: str  # Exclusive
 
@@ -36,7 +36,7 @@ class DefaultDenyPolicyEngine:
     """Deterministic default-deny RBAC + attribute policy engine."""
 
     def __init__(self) -> None:
-        self._rules: List[PolicyRule] = [
+        self._rules: list[PolicyRule] = [
             # Standard baseline rules
             PolicyRule("R-VIEWER-CATALOG", "viewer", "read", "catalog", True),
             PolicyRule("R-VIEWER-SIGNIN", "viewer", "sign_in", "identity", True),
@@ -46,8 +46,8 @@ class DefaultDenyPolicyEngine:
             PolicyRule("R-OPERATOR-SIGNOUT", "operator", "sign_out", "identity", True),
             PolicyRule("R-SVC-CATALOG", "service-reader", "read", "catalog", True),
         ]
-        self._approvals: Dict[str, SignedChangeApproval] = {}
-        self._revoked_identities: Set[str] = set()
+        self._approvals: dict[str, SignedChangeApproval] = {}
+        self._revoked_identities: set[str] = set()
 
     def register_approval(self, approval: SignedChangeApproval) -> None:
         """Register an authorized change ticket (requester != approver)."""
@@ -65,8 +65,8 @@ class DefaultDenyPolicyEngine:
         action: str,
         resource: str,
         request_id: str,
-        current_time_utc: Optional[str] = None,
-        approval_id: Optional[str] = None,
+        current_time_utc: str | None = None,
+        approval_id: str | None = None,
     ) -> PolicyDecision:
         """Evaluate request against default-deny policy."""
         # 1. Revocation check

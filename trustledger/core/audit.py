@@ -6,7 +6,7 @@ import json
 import os
 import sys
 from pathlib import Path
-from typing import Any, Dict, Optional, Tuple
+from typing import Any
 
 from trustledger.core.store import canonical_json_bytes
 
@@ -28,10 +28,10 @@ class AuditLog:
         decision: str,
         reason_code: str,
         k_audit: bytes,
-    ) -> Tuple[str, Dict[str, Any]]:
+    ) -> tuple[str, dict[str, Any]]:
         """Append an event to the audit log and return (new_hash, record)."""
-        now_utc = datetime.datetime.now(datetime.timezone.utc).isoformat()
-        record_core: Dict[str, Any] = {
+        now_utc = datetime.datetime.now(datetime.UTC).isoformat()
+        record_core: dict[str, Any] = {
             "actor": actor,
             "asset": asset,
             "decision": decision,
@@ -69,7 +69,7 @@ class AuditLog:
 
         return record_hash, full_record
 
-    def find_request(self, request_id: str) -> Optional[Dict[str, Any]]:
+    def find_request(self, request_id: str) -> dict[str, Any] | None:
         """Scan audit log from end to beginning to find matching request_id."""
         if not self.audit_path.exists():
             return None
@@ -80,7 +80,7 @@ class AuditLog:
             if not line:
                 continue
             try:
-                rec = json.loads(line)
+                rec: dict[str, Any] = json.loads(line)
                 if rec.get("request_id") == request_id:
                     return rec
             except Exception:

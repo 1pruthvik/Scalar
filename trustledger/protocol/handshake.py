@@ -2,14 +2,14 @@
 import hashlib
 import secrets
 import struct
-from typing import NamedTuple, Optional, Tuple
+from typing import NamedTuple
 
 import pqcrypto.kem.ml_kem_768 as ml_kem
 import pqcrypto.sign.ml_dsa_65 as ml_dsa
+from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import ed25519, x25519
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
-from cryptography.hazmat.primitives import hashes
 
 from trustledger.crypto.keys import (
     EphemeralKEMKeypair,
@@ -23,7 +23,6 @@ PROTOCOL_VERSION = 1
 
 class HandshakeError(ValueError):
     """Raised on handshake authentication, validation, or downgrade failure."""
-    pass
 
 
 class SessionKeys(NamedTuple):
@@ -74,12 +73,12 @@ class HandshakeInitiator:
         server_id: str,
         server_role: str,
         server_identity_dsa_pk: bytes,
-        server_identity_ed_pk: Optional[bytes],
+        server_identity_ed_pk: bytes | None,
         server_nonce: bytes,
         kem_ciphertext: bytes,
-        server_x25519_pk: Optional[bytes],
+        server_x25519_pk: bytes | None,
         server_signature: bytes,
-    ) -> Tuple[bytes, SessionKeys]:
+    ) -> tuple[bytes, SessionKeys]:
         """Process server response, verify server signature, and produce client auth signature."""
         parts = [
             server_id.encode("utf-8"),
@@ -185,8 +184,8 @@ class HandshakeResponder:
         suite: CipherSuite,
         client_nonce: bytes,
         client_kem_pk: bytes,
-        client_x25519_pk: Optional[bytes],
-    ) -> Tuple[bytes, bytes, Optional[bytes], bytes, bytes]:
+        client_x25519_pk: bytes | None,
+    ) -> tuple[bytes, bytes, bytes | None, bytes, bytes]:
         """Process ClientHello, encapsulate KEM, sign transcript, and return server hello fields."""
         if suite not in (CipherSuite.SUITE_PQ, CipherSuite.SUITE_HYBRID):
             raise HandshakeError(f"Unsupported or downgraded cipher suite: {suite}")
@@ -257,7 +256,7 @@ class HandshakeResponder:
     def complete_handshake(
         self,
         client_identity_dsa_pk: bytes,
-        client_identity_ed_pk: Optional[bytes],
+        client_identity_ed_pk: bytes | None,
         client_signature: bytes,
     ) -> SessionKeys:
         """Verify client authentication signature and derive final session keys."""

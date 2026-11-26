@@ -3,7 +3,7 @@ import json
 import os
 import secrets
 from pathlib import Path
-from typing import Any, Dict, NamedTuple, Optional
+from typing import Any
 
 from trustledger.keys.lifecycle import KeyLifecycleManager, KeyState
 
@@ -26,21 +26,23 @@ class RotationCoordinator:
         self.lifecycle = lifecycle
         self.grace_period_seconds = grace_period_seconds
 
-    def prepare_rotation(self, new_key_id: str, new_key_alg: str, new_key_pub_hex: str) -> Dict[str, Any]:
+    def prepare_rotation(self, new_key_id: str, new_key_alg: str, new_key_pub_hex: str) -> dict[str, Any]:
         """Phase 1: Register new key in PENDING state and write PREPARE record to WAL."""
         new_epoch = self.lifecycle.current_epoch + 1
-        rec = self.lifecycle.register_key(new_key_id, new_key_alg, new_key_pub_hex)
+        self.lifecycle.register_key(new_key_id, new_key_alg, new_key_pub_hex)
+        active_rec = self.lifecycle.get_active_key()
+        old_id = active_rec.key_id if active_rec is not None else None
 
-        wal_entry = {
+        wal_entry: dict[str, Any] = {
             "phase": WALPhase.PREPARED,
-            "old_key_id": self.lifecycle.get_active_key().key_id if self.lifecycle.get_active_key() else None,
+            "old_key_id": old_id,
             "new_key_id": new_key_id,
             "target_epoch": new_epoch,
         }
         self._atomic_wal_write(wal_entry)
         return wal_entry
 
-    def commit_rotation(self, new_key_id: str) -> Dict[str, Any]:
+    def commit_rotation(self, new_key_id: str) -> dict[str, Any]:
         """Phase 2: Transition old key to GRACE, new key to ACTIVE, bump epoch, write COMMIT to WAL."""
         wal_data = self.read_wal()
         if not wal_data or wal_data.get("phase") != WALPhase.PREPARED:
@@ -71,12 +73,13 @@ class RotationCoordinator:
             self.lifecycle.transition_state(new_key_id, KeyState.REVOKED)
         self._atomic_wal_write({"phase": WALPhase.ABORTED, "new_key_id": new_key_id})
 
-    def read_wal(self) -> Optional[Dict[str, Any]]:
+    def read_wal(self) -> dict[str, Any] | None:
         if not self.wal_file.exists():
             return None
-        return json.loads(self.wal_file.read_text(encoding="utf-8"))
+        data: dict[str, Any] = json.loads(self.wal_file.read_text(encoding="utf-8"))
+        return data
 
-    def _atomic_wal_write(self, data: Dict[str, Any]) -> None:
+    def _atomic_wal_write(self, data: dict[str, Any]) -> None:
         tmp = self.wal_file.with_name(f"rotation.wal.tmp.{secrets.token_hex(4)}")
         tmp.write_text(json.dumps(data), encoding="utf-8")
         os.replace(tmp, self.wal_file)

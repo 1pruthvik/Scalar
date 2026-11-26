@@ -1,6 +1,6 @@
 """Cryptographic keys and zeroization helpers for TrustLedger."""
 import hashlib
-from typing import NamedTuple, Optional
+from typing import NamedTuple
 
 import pqcrypto.kem.ml_kem_768 as ml_kem
 import pqcrypto.sign.ml_dsa_65 as ml_dsa
@@ -53,8 +53,8 @@ class HybridIdentityKeypair(NamedTuple):
 class EphemeralKEMKeypair(NamedTuple):
     kem_pk: bytes
     kem_sk: bytes
-    x25519_pk: Optional[bytes] = None
-    x25519_sk: Optional[x25519.X25519PrivateKey] = None
+    x25519_pk: bytes | None = None
+    x25519_sk: x25519.X25519PrivateKey | None = None
 
     @classmethod
     def generate(cls, suite: CipherSuite) -> "EphemeralKEMKeypair":

@@ -1,7 +1,7 @@
 """Adapter for parsing approvals.json into change control context."""
 import json
 from pathlib import Path
-from typing import Dict, List, NamedTuple, Optional
+from typing import NamedTuple
 
 
 class ApprovalRecord(NamedTuple):
@@ -10,23 +10,23 @@ class ApprovalRecord(NamedTuple):
     subject: str
     operation: str
     role: str
-    scope: List[str]
-    valid_from_utc: Optional[str]
-    valid_until_utc: Optional[str]
-    effective_at_utc: Optional[str]
+    scope: list[str]
+    valid_from_utc: str | None
+    valid_until_utc: str | None
+    effective_at_utc: str | None
 
 
 class ApprovalsAdapter:
     """Parses and indexes authorized change control records."""
 
     @classmethod
-    def load_approvals(cls, path: Path) -> Dict[str, ApprovalRecord]:
+    def load_approvals(cls, path: Path) -> dict[str, ApprovalRecord]:
         path = Path(path)
         if not path.exists():
             raise FileNotFoundError(f"Approvals file not found: {path}")
 
         data = json.loads(path.read_text(encoding="utf-8"))
-        records: Dict[str, ApprovalRecord] = {}
+        records: dict[str, ApprovalRecord] = {}
 
         for item in data.get("changes", []):
             rec = ApprovalRecord(

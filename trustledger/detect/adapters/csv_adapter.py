@@ -2,7 +2,7 @@
 import csv
 import json
 from pathlib import Path
-from typing import List
+from typing import Any
 
 from trustledger.detect.clock import ClockAligner
 from trustledger.detect.models import NormalizedEvent
@@ -14,7 +14,7 @@ class EventAdapter:
     def __init__(self, clock_aligner: ClockAligner | None = None):
         self.aligner = clock_aligner or ClockAligner()
 
-    def load_events(self, file_path: Path) -> List[NormalizedEvent]:
+    def load_events(self, file_path: Path) -> list[NormalizedEvent]:
         path = Path(file_path)
         if not path.exists():
             raise FileNotFoundError(f"Event file not found: {path}")
@@ -23,8 +23,8 @@ class EventAdapter:
             return self._load_csv(path)
         return self._load_jsonl(path)
 
-    def _load_csv(self, path: Path) -> List[NormalizedEvent]:
-        events: List[NormalizedEvent] = []
+    def _load_csv(self, path: Path) -> list[NormalizedEvent]:
+        events: list[NormalizedEvent] = []
         with open(path, "r", encoding="utf-8") as f:
             reader = csv.DictReader(f)
             for idx, row in enumerate(reader):
@@ -32,8 +32,8 @@ class EventAdapter:
                 events.append(ev)
         return events
 
-    def _load_jsonl(self, path: Path) -> List[NormalizedEvent]:
-        events: List[NormalizedEvent] = []
+    def _load_jsonl(self, path: Path) -> list[NormalizedEvent]:
+        events: list[NormalizedEvent] = []
         with open(path, "r", encoding="utf-8") as f:
             for idx, line in enumerate(f):
                 line = line.strip()
@@ -43,7 +43,7 @@ class EventAdapter:
                 events.append(self._parse_dict(row, idx))
         return events
 
-    def _parse_dict(self, row: dict, idx: int) -> NormalizedEvent:
+    def _parse_dict(self, row: dict[str, Any], idx: int) -> NormalizedEvent:
         event_time = row["event_time_utc"]
         recv_time = row["received_time_utc"]
         offset_ms = int(row.get("source_clock_offset_ms", 0) or 0)

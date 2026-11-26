@@ -1,7 +1,7 @@
 """Anti-entropy gossip protocol for cluster revocation convergence and propagation latency tracking."""
 import random
 import time
-from typing import Dict, List, NamedTuple
+from typing import NamedTuple
 
 from trustledger.cluster.node import ClusterNode
 
@@ -17,8 +17,8 @@ class PropagationStats(NamedTuple):
 class GossipCluster:
     """Simulated cluster of nodes synchronizing revocation tombstones via anti-entropy gossip."""
 
-    def __init__(self, node_ids: List[str]):
-        self.nodes: Dict[str, ClusterNode] = {n_id: ClusterNode(n_id) for n_id in node_ids}
+    def __init__(self, node_ids: list[str]):
+        self.nodes: dict[str, ClusterNode] = {n_id: ClusterNode(n_id) for n_id in node_ids}
         self.global_version = 0
 
     def revoke_globally(self, actor: str) -> float:
@@ -54,7 +54,7 @@ class GossipCluster:
 
     def measure_propagation_distribution(self, n_runs: int = 50) -> PropagationStats:
         """Measure p50/p95/max latency distribution over N runs."""
-        latencies: List[float] = []
+        latencies: list[float] = []
         for i in range(n_runs):
             dur = self.revoke_globally(f"bad_actor_{i}")
             latencies.append(dur)

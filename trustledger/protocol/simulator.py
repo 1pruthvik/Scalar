@@ -1,6 +1,6 @@
 """Deterministic seeded network simulator for packet loss, reordering, and corruption."""
 import random
-from typing import List, NamedTuple, Optional
+from typing import NamedTuple
 
 
 class SimulatedPacket(NamedTuple):
@@ -25,9 +25,9 @@ class NetworkSimulator:
         self.duplicate_prob = duplicate_prob
         self.corrupt_prob = corrupt_prob
 
-    def transmit(self, packets: List[bytes]) -> List[bytes]:
+    def transmit(self, packets: list[bytes]) -> list[bytes]:
         """Apply deterministic loss, duplication, corruption, and reordering."""
-        output: List[bytes] = []
+        output: list[bytes] = []
 
         for p in packets:
             # 1. Packet loss

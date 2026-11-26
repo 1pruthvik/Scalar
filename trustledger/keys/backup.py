@@ -3,7 +3,7 @@ import datetime
 import hashlib
 import json
 import secrets
-from typing import Any, Dict, List, NamedTuple, Optional, Tuple
+from typing import Any, NamedTuple
 
 import pqcrypto.sign.ml_dsa_65 as ml_dsa
 from cryptography.hazmat.primitives.ciphers.aead import ChaCha20Poly1305
@@ -11,10 +11,9 @@ from cryptography.hazmat.primitives.ciphers.aead import ChaCha20Poly1305
 
 class BackupError(ValueError):
     """Raised when backup verification or restore fails."""
-    pass
 
 
-def compute_merkle_root(leaf_hashes: List[str]) -> str:
+def compute_merkle_root(leaf_hashes: list[str]) -> str:
     """Compute Merkle tree root hex string from list of leaf hex hashes."""
     if not leaf_hashes:
         return hashlib.sha256(b"EMPTY_MERKLE_TREE").hexdigest()
@@ -36,8 +35,8 @@ class BackupManifest(NamedTuple):
     backup_counter: int
     suite_id: int
     created_at_utc: str
-    key_ids: List[str]
-    entry_hashes: List[str]
+    key_ids: list[str]
+    entry_hashes: list[str]
     merkle_root: str
     signature_hex: str
 
@@ -45,32 +44,32 @@ class BackupManifest(NamedTuple):
 class BackupManager:
     """Creates encrypted backups and performs strict pre-restore Merkle and signature validation."""
 
-    def __init__(self, admin_dsa_sk: bytes, admin_dsa_pk: bytes, backup_aead_key: Optional[bytes] = None):
+    def __init__(self, admin_dsa_sk: bytes, admin_dsa_pk: bytes, backup_aead_key: bytes | None = None):
         self.admin_dsa_sk = admin_dsa_sk
         self.admin_dsa_pk = admin_dsa_pk
         self.backup_key = backup_aead_key or secrets.token_bytes(32)
         self._aead = ChaCha20Poly1305(self.backup_key)
         self.last_restored_counter = 0
 
-    def create_backup(self, backup_counter: int, key_records: List[Dict[str, Any]]) -> Dict[str, Any]:
+    def create_backup(self, backup_counter: int, key_records: list[dict[str, Any]]) -> dict[str, Any]:
         """Create an encrypted backup bundle with signed Merkle manifest."""
-        encrypted_entries: List[Dict[str, Any]] = []
-        entry_hashes: List[str] = []
-        key_ids: List[str] = []
+        encrypted_entries: list[dict[str, Any]] = []
+        entry_hashes: list[str] = []
+        key_ids: list[str] = []
 
         for rec in key_records:
             k_id = rec["key_id"]
             key_ids.append(k_id)
             payload = json.dumps(rec, sort_keys=True).encode("utf-8")
             nonce = secrets.token_bytes(12)
-            ct = self._aead.encrypt(nonce, payload, f"backup-counter:{backup_counter}".encode("utf-8"))
+            ct = self._aead.encrypt(nonce, payload, f"backup-counter:{backup_counter}".encode())
             blob = nonce + ct
             e_hash = hashlib.sha256(blob).hexdigest()
             entry_hashes.append(e_hash)
             encrypted_entries.append({"key_id": k_id, "blob_hex": blob.hex(), "hash": e_hash})
 
         merkle_root = compute_merkle_root(entry_hashes)
-        now_utc = datetime.datetime.now(datetime.timezone.utc).isoformat()
+        now_utc = datetime.datetime.now(datetime.UTC).isoformat()
 
         manifest_data = {
             "backup_counter": backup_counter,
@@ -89,7 +88,7 @@ class BackupManager:
             "entries": encrypted_entries,
         }
 
-    def verify_and_restore(self, backup_bundle: Dict[str, Any]) -> List[Dict[str, Any]]:
+    def verify_and_restore(self, backup_bundle: dict[str, Any]) -> list[dict[str, Any]]:
         """Verify signature, Merkle root, counter, and decrypt all entries."""
         manifest = backup_bundle.get("manifest", {})
         sig_hex = backup_bundle.get("signature_hex", "")
@@ -123,14 +122,14 @@ class BackupManager:
             )
 
         # 4. Decrypt entries
-        restored: List[Dict[str, Any]] = []
+        restored: list[dict[str, Any]] = []
         for e in entries:
             raw_blob = bytes.fromhex(e["blob_hex"])
             if len(raw_blob) < 12:
                 raise BackupError("CORRUPT_ENTRY: Entry blob too short")
             nonce, ct = raw_blob[:12], raw_blob[12:]
             try:
-                pt = self._aead.decrypt(nonce, ct, f"backup-counter:{counter}".encode("utf-8"))
+                pt = self._aead.decrypt(nonce, ct, f"backup-counter:{counter}".encode())
                 restored.append(json.loads(pt.decode("utf-8")))
             except Exception as err:
                 raise BackupError(f"ENTRY_DECRYPTION_FAILED: Failed to decrypt key {e.get('key_id')}") from err

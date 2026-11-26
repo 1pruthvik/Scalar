@@ -1,6 +1,5 @@
 """Clock alignment, offset estimation, uncertainty tracking, and arrival disorder handling."""
 import datetime
-from typing import NamedTuple, Tuple
 
 DEFAULT_MAX_CLOCK_OFFSET_MS = 300000.0  # +/- 300 seconds (5 minutes)
 DEFAULT_MAX_DISORDER_WINDOW_MS = 600000.0  # 10 minutes
@@ -24,7 +23,7 @@ class ClockAligner:
         event_time_utc: str,
         received_time_utc: str,
         source_clock_offset_ms: int,
-    ) -> Tuple[float, float, float, bool]:
+    ) -> tuple[float, float, float, bool]:
         """Compute corrected time and return (corrected_epoch_ms, collector_delay_ms, uncertainty_ms, out_of_range)."""
         ev_ms = parse_iso_to_epoch_ms(event_time_utc)
         recv_ms = parse_iso_to_epoch_ms(received_time_utc)

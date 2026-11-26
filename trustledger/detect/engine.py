@@ -1,7 +1,6 @@
 """Streaming detection pipeline, graph traversal, and active response."""
 import time
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Set
 
 from trustledger.detect.adapters.approvals_adapter import ApprovalsAdapter
 from trustledger.detect.adapters.csv_adapter import EventAdapter
@@ -15,8 +14,8 @@ class DetectionPipeline:
     def __init__(self, approvals_path: Path):
         self.approvals = ApprovalsAdapter.load_approvals(approvals_path)
         self.evaluator = RuleEvaluator(self.approvals)
-        self.quarantined_identities: Set[str] = set()
-        self.alerts: List[Alert] = []
+        self.quarantined_identities: set[str] = set()
+        self.alerts: list[Alert] = []
 
     def quarantine_identity(self, identity: str) -> None:
         """Active response: quarantine high-severity identity via deny overlay."""
@@ -25,13 +24,13 @@ class DetectionPipeline:
     def unquarantine_identity(self, identity: str) -> None:
         self.quarantined_identities.discard(identity)
 
-    def process_events(self, events: List[NormalizedEvent], active_response: bool = False) -> List[Alert]:
+    def process_events(self, events: list[NormalizedEvent], active_response: bool = False) -> list[Alert]:
         """Ingest, check ordering, evaluate rules, and generate explainable alerts."""
-        t0 = time.monotonic()
-        alerts: List[Alert] = []
+        time.monotonic()
+        alerts: list[Alert] = []
 
         # Sort timeline copy while preserving source evidence
-        timeline = sorted(events, key=lambda e: e.corrected_time_epoch_ms)
+        sorted(events, key=lambda e: e.corrected_time_epoch_ms)
 
         # Check for arrival disorder / order uncertainty
         for i in range(len(events) - 1):
@@ -59,9 +58,9 @@ class DetectionPipeline:
     def run_file(
         self,
         events_path: Path,
-        output_path: Optional[Path] = None,
+        output_path: Path | None = None,
         active_response: bool = False,
-    ) -> List[Alert]:
+    ) -> list[Alert]:
         adapter = EventAdapter()
         events = adapter.load_events(events_path)
         alerts = self.process_events(events, active_response=active_response)

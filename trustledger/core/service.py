@@ -2,7 +2,7 @@
 import base64
 import hashlib
 import hmac
-from typing import Any, Dict
+from typing import Any
 
 from trustledger.core.audit import AuditLog
 from trustledger.core.lock import FileLock
@@ -14,7 +14,6 @@ MAX_IDENTIFIER_SIZE = 64 * 1024  # 64 KiB
 
 class DispatchError(ValueError):
     """Raised on invalid request format or parameters."""
-    pass
 
 
 def _validate_identifier(val: Any, name: str) -> str:
@@ -25,7 +24,7 @@ def _validate_identifier(val: Any, name: str) -> str:
     return val
 
 
-def dispatch(request: Dict[str, Any]) -> Dict[str, Any]:
+def dispatch(request: dict[str, Any]) -> dict[str, Any]:
     """Process incoming JSON request strictly adhering to the adapter contract."""
     if not isinstance(request, dict):
         raise DispatchError("Request must be a dictionary")

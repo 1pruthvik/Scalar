@@ -1,14 +1,9 @@
 """Authentication challenge-response with rate limiting and per-source lockout."""
-import datetime
-import hashlib
-import hmac
 import secrets
-import struct
 import time
-from typing import Dict, NamedTuple, Optional, Tuple
+from typing import NamedTuple
 
 import pqcrypto.sign.ml_dsa_65 as ml_dsa
-from cryptography.hazmat.primitives.asymmetric import ed25519
 
 CHALLENGE_VALIDITY_SECONDS = 60.0
 MAX_ATTEMPTS_BEFORE_LOCKOUT = 5
@@ -28,12 +23,12 @@ class RateLimiter:
     def __init__(self, max_attempts: int = MAX_ATTEMPTS_BEFORE_LOCKOUT, lockout_sec: float = LOCKOUT_DURATION_SECONDS):
         self.max_attempts = max_attempts
         self.lockout_sec = lockout_sec
-        self._failures: Dict[str, Tuple[int, float]] = {}  # key -> (count, lockout_until)
+        self._failures: dict[str, tuple[int, float]] = {}  # key -> (count, lockout_until)
 
     def _make_key(self, identity: str, source_ip: str) -> str:
         return f"{identity}:{source_ip}"
 
-    def record_failure(self, identity: str, source_ip: str) -> Tuple[bool, float]:
+    def record_failure(self, identity: str, source_ip: str) -> tuple[bool, float]:
         """Record an auth failure. Returns (is_locked_out, remaining_seconds)."""
         key = self._make_key(identity, source_ip)
         now = time.monotonic()
@@ -51,7 +46,7 @@ class RateLimiter:
         self._failures[key] = (count, 0.0)
         return False, 0.0
 
-    def is_locked(self, identity: str, source_ip: str) -> Tuple[bool, float]:
+    def is_locked(self, identity: str, source_ip: str) -> tuple[bool, float]:
         key = self._make_key(identity, source_ip)
         now = time.monotonic()
         count, lockout_until = self._failures.get(key, (0, 0.0))
@@ -70,7 +65,7 @@ class Authenticator:
     def __init__(self, audience: str = "trustledger-cluster"):
         self.audience = audience
         self.rate_limiter = RateLimiter()
-        self._pending_challenges: Dict[str, AuthChallenge] = {}
+        self._pending_challenges: dict[str, AuthChallenge] = {}
 
     def issue_challenge(self) -> AuthChallenge:
         c_id = secrets.token_hex(16)
@@ -91,7 +86,7 @@ class Authenticator:
         source_ip: str,
         identity_dsa_pk: bytes,
         signature: bytes,
-    ) -> Tuple[bool, str]:
+    ) -> tuple[bool, str]:
         """Verify client response signature over challenge nonce and audience."""
         locked, remaining = self.rate_limiter.is_locked(identity, source_ip)
         if locked:

@@ -1,10 +1,9 @@
 """Cryptographically signed, tamper-evident audit logger with periodic Merkle checkpoints."""
 import datetime
 import hashlib
-import json
 import os
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any
 
 import pqcrypto.sign.ml_dsa_65 as ml_dsa
 
@@ -30,7 +29,7 @@ class SignedAuditLogger:
         self.checkpoint_interval = checkpoint_interval
         self.last_seq = 0
         self.last_hash = GENESIS_HASH
-        self._current_leaf_hashes: List[str] = []
+        self._current_leaf_hashes: list[str] = []
 
         self.log_path.parent.mkdir(parents=True, exist_ok=True)
         if not self.log_path.exists():
@@ -44,13 +43,13 @@ class SignedAuditLogger:
         decision: str,
         epoch: int = 1,
         payload_data: bytes = b"",
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         """Append signed audit entry and generate checkpoint if interval reached."""
         self.last_seq += 1
-        now_utc = datetime.datetime.now(datetime.timezone.utc).isoformat()
+        now_utc = datetime.datetime.now(datetime.UTC).isoformat()
         payload_hash = hashlib.sha256(payload_data).hexdigest()
 
-        entry_core: Dict[str, Any] = {
+        entry_core: dict[str, Any] = {
             "action": action,
             "actor": actor,
             "decision": decision,
@@ -81,12 +80,12 @@ class SignedAuditLogger:
 
         return full_entry
 
-    def _write_checkpoint(self) -> Dict[str, Any]:
+    def _write_checkpoint(self) -> dict[str, Any]:
         """Emit a signed checkpoint containing the Merkle root of recent entries."""
         merkle_root = compute_merkle_root(self._current_leaf_hashes)
-        now_utc = datetime.datetime.now(datetime.timezone.utc).isoformat()
+        now_utc = datetime.datetime.now(datetime.UTC).isoformat()
 
-        cp_core: Dict[str, Any] = {
+        cp_core: dict[str, Any] = {
             "checkpoint_seq": self.last_seq,
             "entry_count": len(self._current_leaf_hashes),
             "merkle_root": merkle_root,
@@ -105,7 +104,7 @@ class SignedAuditLogger:
         self._current_leaf_hashes = []
         return full_cp
 
-    def _write_line(self, data: Dict[str, Any]) -> None:
+    def _write_line(self, data: dict[str, Any]) -> None:
         line_bytes = canonical_json_bytes(data) + b"\n"
         with open(self.log_path, "ab") as f:
             f.write(line_bytes)

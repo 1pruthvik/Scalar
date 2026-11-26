@@ -4,10 +4,9 @@ import hashlib
 import hmac
 import json
 import secrets
-import struct
-from typing import Dict, NamedTuple, Optional, Set, Tuple
 
 from cryptography.hazmat.primitives.ciphers.aead import ChaCha20Poly1305
+
 from trustledger.crypto.suites import CipherSuite
 
 TICKET_LIFETIME_SECONDS = 3600  # 1 hour
@@ -15,17 +14,16 @@ TICKET_LIFETIME_SECONDS = 3600  # 1 hour
 
 class TicketError(ValueError):
     """Raised when session ticket validation fails."""
-    pass
 
 
 class TicketManager:
     """Issues and validates AEAD-sealed session resumption tickets."""
 
-    def __init__(self, server_ticket_key: Optional[bytes] = None):
+    def __init__(self, server_ticket_key: bytes | None = None):
         self.ticket_key = server_ticket_key or secrets.token_bytes(32)
         self._aead = ChaCha20Poly1305(self.ticket_key)
-        self._used_ticket_ids: Set[str] = set()
-        self._revoked_identities: Set[str] = set()
+        self._used_ticket_ids: set[str] = set()
+        self._revoked_identities: set[str] = set()
 
     def revoke_identity(self, identity: str) -> None:
         """Revoke all tickets for a given identity."""
@@ -37,11 +35,11 @@ class TicketManager:
         peer_fingerprint: str,
         suite: CipherSuite,
         epoch: int,
-    ) -> Tuple[bytes, bytes]:
+    ) -> tuple[bytes, bytes]:
         """Issue an AEAD-sealed ticket and return (ticket_bytes, ticket_secret)."""
         ticket_id = secrets.token_hex(16)
         ticket_secret = secrets.token_bytes(32)
-        now = datetime.datetime.now(datetime.timezone.utc)
+        now = datetime.datetime.now(datetime.UTC)
         expiry = now + datetime.timedelta(seconds=TICKET_LIFETIME_SECONDS)
 
         payload = json.dumps({
@@ -65,7 +63,7 @@ class TicketManager:
         claimed_peer_id: str,
         client_nonce: bytes,
         proof_of_possession: str,
-    ) -> Tuple[bytes, CipherSuite, int]:
+    ) -> tuple[bytes, CipherSuite, int]:
         """Validate ticket, check revocation & expiry, verify proof, return (resumed_key, suite, epoch)."""
         if len(ticket_blob) < 12:
             raise TicketError("Ticket blob too short")
@@ -98,7 +96,7 @@ class TicketManager:
             raise TicketError(f"Ticket peer {peer_id} does not match claimed {claimed_peer_id}")
 
         # Check expiration
-        now = datetime.datetime.now(datetime.timezone.utc)
+        now = datetime.datetime.now(datetime.UTC)
         if now > expires_at:
             raise TicketError("Ticket has expired")
 

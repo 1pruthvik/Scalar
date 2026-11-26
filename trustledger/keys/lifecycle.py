@@ -1,6 +1,6 @@
 """Cryptographic key lifecycle state machine enforcing monotonic epochs and audit events."""
 from enum import Enum
-from typing import Dict, List, NamedTuple, Optional, Set
+from typing import NamedTuple
 
 
 class KeyState(str, Enum):
@@ -27,7 +27,7 @@ class KeyLifecycleRecord(NamedTuple):
     algorithm: str
     public_key_hex: str
     created_at_epoch: int
-    revoked_at_epoch: Optional[int] = None
+    revoked_at_epoch: int | None = None
 
 
 class KeyLifecycleManager:
@@ -35,9 +35,9 @@ class KeyLifecycleManager:
 
     def __init__(self, initial_epoch: int = 1):
         self.current_epoch = initial_epoch
-        self._keys: Dict[str, KeyLifecycleRecord] = {}
-        self._active_key_id: Optional[str] = None
-        self._seen_key_ids: Set[str] = set()
+        self._keys: dict[str, KeyLifecycleRecord] = {}
+        self._active_key_id: str | None = None
+        self._seen_key_ids: set[str] = set()
 
     def register_key(self, key_id: str, algorithm: str, public_key_hex: str) -> KeyLifecycleRecord:
         """Register a brand-new key in PENDING state. Key IDs cannot be reused."""
@@ -82,10 +82,10 @@ class KeyLifecycleManager:
 
         return updated
 
-    def get_key(self, key_id: str) -> Optional[KeyLifecycleRecord]:
+    def get_key(self, key_id: str) -> KeyLifecycleRecord | None:
         return self._keys.get(key_id)
 
-    def get_active_key(self) -> Optional[KeyLifecycleRecord]:
+    def get_active_key(self) -> KeyLifecycleRecord | None:
         if self._active_key_id:
             return self._keys.get(self._active_key_id)
         return None

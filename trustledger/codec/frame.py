@@ -1,6 +1,5 @@
 """Canonical binary length-prefixed frame codecs with strict boundary enforcement."""
 import struct
-from typing import Any, Dict, List, Tuple
 
 PROTOCOL_VERSION = 1
 MAX_FRAME_SIZE = 4 * 1024 * 1024  # 4 MiB hard boundary
@@ -9,7 +8,6 @@ MAX_FIELD_SIZE = 1024 * 1024      # 1 MiB
 
 class CodecError(ValueError):
     """Raised when frame parsing or serialization fails boundary checks."""
-    pass
 
 
 def encode_bytes(b: bytes) -> bytes:
@@ -19,7 +17,7 @@ def encode_bytes(b: bytes) -> bytes:
     return struct.pack(">I", len(b)) + b
 
 
-def decode_bytes(data: bytes, offset: int = 0) -> Tuple[bytes, int]:
+def decode_bytes(data: bytes, offset: int = 0) -> tuple[bytes, int]:
     """Decode 4-byte length + payload from data at offset. Returns (bytes, new_offset)."""
     if offset + 4 > len(data):
         raise CodecError("Unexpected EOF while reading field length")
@@ -38,7 +36,7 @@ def encode_string(s: str) -> bytes:
     return encode_bytes(s.encode("utf-8"))
 
 
-def decode_string(data: bytes, offset: int = 0) -> Tuple[str, int]:
+def decode_string(data: bytes, offset: int = 0) -> tuple[str, int]:
     """Decode UTF-8 string from length-prefixed bytes."""
     raw, new_offset = decode_bytes(data, offset)
     try:
@@ -55,7 +53,7 @@ def pack_frame(frame_type: int, payload: bytes) -> bytes:
     return header + payload
 
 
-def unpack_frame(data: bytes) -> Tuple[int, bytes]:
+def unpack_frame(data: bytes) -> tuple[int, bytes]:
     """Unpack frame header and validate magic, version, and length."""
     if len(data) < 10:
         raise CodecError("Frame too short for header")

@@ -1,17 +1,16 @@
 """Cluster node model with local state and use-time revocation enforcement."""
 import time
-from typing import Any, Dict, Optional, Set, Tuple
 
-from trustledger.keys.lifecycle import KeyLifecycleManager, KeyState
+from trustledger.keys.lifecycle import KeyLifecycleManager
 
 
 class ClusterNode:
     """Individual cluster node with localized key lifecycle and instant revocation checks."""
 
-    def __init__(self, node_id: str, lifecycle: Optional[KeyLifecycleManager] = None):
+    def __init__(self, node_id: str, lifecycle: KeyLifecycleManager | None = None):
         self.node_id = node_id
         self.lifecycle = lifecycle or KeyLifecycleManager()
-        self.revoked_actors: Set[str] = set()
+        self.revoked_actors: set[str] = set()
         self.revocation_version = 0
         self.last_updated_time = time.monotonic()
 
@@ -24,7 +23,7 @@ class ClusterNode:
             return True
         return False
 
-    def can_access(self, actor: str, asset_owner: str) -> Tuple[bool, str]:
+    def can_access(self, actor: str, asset_owner: str) -> tuple[bool, str]:
         """Use-time permission and revocation check."""
         if actor in self.revoked_actors:
             return False, "ACTOR_REVOKED"

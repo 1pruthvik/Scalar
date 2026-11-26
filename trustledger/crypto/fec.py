@@ -1,5 +1,4 @@
 """Payload chunking and Reed-Solomon Forward Error Correction (FEC)."""
-from typing import Dict, List, Optional, Tuple
 
 import reedsolo
 
@@ -8,7 +7,6 @@ CHUNK_SIZE = 16384  # 16 KiB chunk payload
 
 class FECError(ValueError):
     """Raised on FEC encoding or decoding failure."""
-    pass
 
 
 class ChunkFEC:
@@ -20,13 +18,13 @@ class ChunkFEC:
         self.total = self.k + self.m
         self.rs = reedsolo.RSCodec(parity_chunk_count)
 
-    def chunk_payload(self, payload: bytes) -> List[bytes]:
+    def chunk_payload(self, payload: bytes) -> list[bytes]:
         """Split arbitrary payload into CHUNK_SIZE pieces."""
         if not payload:
             return [b""]
         return [payload[i : i + CHUNK_SIZE] for i in range(0, len(payload), CHUNK_SIZE)]
 
-    def encode_group(self, data_chunks: List[bytes]) -> List[bytes]:
+    def encode_group(self, data_chunks: list[bytes]) -> list[bytes]:
         """Add m parity chunks to k data chunks via byte-slice Reed-Solomon coding."""
         if len(data_chunks) != self.k:
             raise FECError(f"Expected {self.k} data chunks, got {len(data_chunks)}")
@@ -45,9 +43,9 @@ class ChunkFEC:
 
     def decode_group(
         self,
-        received_chunks: Dict[int, bytes],
-        lengths: List[int],
-    ) -> List[bytes]:
+        received_chunks: dict[int, bytes],
+        lengths: list[int],
+    ) -> list[bytes]:
         """Reconstruct original k data chunks given available chunks and their original lengths."""
         if all(i in received_chunks for i in range(self.k)):
             return [received_chunks[i][: lengths[i]] for i in range(self.k)]

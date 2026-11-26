@@ -15,7 +15,7 @@ import secrets
 import sys
 import tempfile
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any
 
 SCHEMA_VERSION = 1
 GENESIS_HASH = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
@@ -59,24 +59,23 @@ def get_state_dir() -> Path:
 
 class IntegrityError(RuntimeError):
     """Raised when state tampering or integrity mismatch is detected."""
-    pass
 
 
 class StateStore:
     """Durable state storage with HMAC integrity verification."""
 
-    def __init__(self, state_dir: Optional[Path] = None):
+    def __init__(self, state_dir: Path | None = None):
         self.state_dir = state_dir or get_state_dir()
         self.state_file = self.state_dir / "state.json"
         self.lock_file = self.state_dir / "state.lock"
         self.audit_file = self.state_dir / "audit.log"
 
-    def compute_mac(self, k_state: bytes, state_data: Dict[str, Any]) -> str:
+    def compute_mac(self, k_state: bytes, state_data: dict[str, Any]) -> str:
         """Compute HMAC-SHA256 hex string over canonical state excluding state_mac."""
         copy_data = {k: v for k, v in state_data.items() if k != "state_mac"}
         return hmac.new(k_state, canonical_json_bytes(copy_data), hashlib.sha256).hexdigest()
 
-    def derive_keys(self, salt: bytes, key_material: str) -> Tuple[bytes, bytes]:
+    def derive_keys(self, salt: bytes, key_material: str) -> tuple[bytes, bytes]:
         """Derive (k_state, k_audit) from raw key_material via HKDF."""
         ikm = key_material.encode("utf-8")
         k_state = hkdf_extract_and_expand_sha256(salt, ikm, b"trustledger:state:v1", 32)
@@ -85,9 +84,9 @@ class StateStore:
 
     def initialize(
         self,
-        owners: Dict[str, str],
-        contents: Dict[str, str],
-        disabled: List[str],
+        owners: dict[str, str],
+        contents: dict[str, str],
+        disabled: list[str],
         key_material: str,
     ) -> None:
         """Initialize fresh state and reset audit log."""
@@ -103,7 +102,7 @@ class StateStore:
         keys_file = self.state_dir / "keys.blob"
         self._atomic_write(keys_file, canonical_json_bytes(keys_blob))
 
-        state_data: Dict[str, Any] = {
+        state_data: dict[str, Any] = {
             "schema": SCHEMA_VERSION,
             "version": 1,
             "salt_hex": salt.hex(),
@@ -122,7 +121,7 @@ class StateStore:
             self.audit_file.unlink()
         self.audit_file.touch(mode=0o600, exist_ok=True)
 
-    def load_keys(self) -> Tuple[bytes, bytes]:
+    def load_keys(self) -> tuple[bytes, bytes]:
         """Load derived keys from keys.blob."""
         keys_file = self.state_dir / "keys.blob"
         if not keys_file.exists():
@@ -130,13 +129,13 @@ class StateStore:
         data = json.loads(keys_file.read_bytes().decode("utf-8"))
         return bytes.fromhex(data["k_state_hex"]), bytes.fromhex(data["k_audit_hex"])
 
-    def load_state(self) -> Dict[str, Any]:
+    def load_state(self) -> dict[str, Any]:
         """Load state and verify integrity."""
         if not self.state_file.exists():
             raise FileNotFoundError("State file not found.")
         k_state, _ = self.load_keys()
         raw_bytes = self.state_file.read_bytes()
-        state_data = json.loads(raw_bytes.decode("utf-8"))
+        state_data: dict[str, Any] = json.loads(raw_bytes.decode("utf-8"))
 
         recorded_mac = state_data.get("state_mac", "")
         expected_mac = self.compute_mac(k_state, state_data)
@@ -144,7 +143,7 @@ class StateStore:
             raise IntegrityError("State integrity violation: HMAC mismatch.")
         return state_data
 
-    def save_state(self, state_data: Dict[str, Any]) -> None:
+    def save_state(self, state_data: dict[str, Any]) -> None:
         """Save updated state with fresh MAC and version bump."""
         k_state, _ = self.load_keys()
         state_data["version"] = state_data.get("version", 1) + 1

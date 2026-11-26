@@ -1,5 +1,4 @@
 """Crash point fault injection framework and recovery manager."""
-from typing import Optional, Set
 
 from trustledger.keys.lifecycle import KeyLifecycleManager, KeyState
 from trustledger.keys.rotation import RotationCoordinator, WALPhase
@@ -7,13 +6,12 @@ from trustledger.keys.rotation import RotationCoordinator, WALPhase
 
 class CrashInjectedError(RuntimeError):
     """Exception raised by a simulated crash point."""
-    pass
 
 
 class CrashPointManager:
     """Configures named crash injection points for testing fault tolerance."""
 
-    _active_crash_point: Optional[str] = None
+    _active_crash_point: str | None = None
 
     @classmethod
     def arm(cls, point_name: str) -> None:
@@ -46,9 +44,9 @@ class RecoveryManager:
         phase = wal_data.get("phase")
         new_key_id = wal_data.get("new_key_id")
 
-        if phase == WALPhase.PREPARED:
+        if phase == WALPhase.PREPARED and new_key_id:
             # Half-done rotation crashed before commit: Roll back cleanly
-            self.coordinator.abort_rotation(new_key_id)
+            self.coordinator.abort_rotation(str(new_key_id))
             return f"ROLLED_BACK: Aborted half-prepared key {new_key_id}"
 
         if phase == WALPhase.COMMITTED:
