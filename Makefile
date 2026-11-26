@@ -18,6 +18,9 @@ bench:
 demo:
 	python tasks.py demo
 
+ui:
+	python tasks.py ui
+
 lint:
 	python tasks.py lint
 

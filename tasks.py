@@ -37,6 +37,10 @@ def task_demo() -> int:
     return run_cmd([sys.executable, "-m", "demo.demo"])
 
 
+def task_ui() -> int:
+    return run_cmd([sys.executable, "-m", "trustledger.ui.server"])
+
+
 def task_lint() -> int:
     code = run_cmd([sys.executable, "-m", "ruff", "check", "trustledger"])
     if code != 0:
@@ -91,6 +95,7 @@ TASKS = {
     "eval": task_eval,
     "bench": task_bench,
     "demo": task_demo,
+    "ui": task_ui,
     "lint": task_lint,
     "audit": task_audit,
     "brief": task_brief,
