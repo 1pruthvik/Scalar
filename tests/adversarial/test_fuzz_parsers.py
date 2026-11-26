@@ -1,6 +1,5 @@
 """Hypothesis fuzzing for frame codecs, parsers, and deserializers."""
 from hypothesis import given, settings, strategies as st
-import pytest
 
 from trustledger.codec.frame import CodecError, decode_bytes, decode_string, encode_bytes, encode_string, pack_frame, unpack_frame
 

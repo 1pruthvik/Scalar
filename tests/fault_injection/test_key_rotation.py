@@ -22,8 +22,9 @@ def test_two_phase_commit_key_rotation():
         assert prep["target_epoch"] == 2
         assert lifecycle.get_key("key-v2").state == KeyState.PENDING
 
-        # 3. Phase 2: Commit rotation
-        commit = coordinator.commit_rotation("key-v2")
+        # 3. Phase 2: Commit rotation at t=1000 with 300s grace
+        coord_t0 = 1000.0
+        commit = coordinator.commit_rotation("key-v2", now=coord_t0)
         assert commit["new_key_id"] == "key-v2"
         assert commit["active_epoch"] == 2
 
@@ -31,6 +32,17 @@ def test_two_phase_commit_key_rotation():
         assert lifecycle.get_active_key().key_id == "key-v2"
         assert lifecycle.get_key("key-v1").state == KeyState.GRACE
         assert lifecycle.current_epoch == 2
+
+        # Dual-key acceptance within grace window
+        ok_new, _ = lifecycle.verify_key_for_request("key-v2", now=coord_t0 + 100.0)
+        ok_old_grace, _ = lifecycle.verify_key_for_request("key-v1", now=coord_t0 + 100.0)
+        assert ok_new is True
+        assert ok_old_grace is True
+
+        # Cutoff enforcement after grace period expires
+        ok_old_after, reason_after = lifecycle.verify_key_for_request("key-v1", now=coord_t0 + 301.0)
+        assert ok_old_after is False
+        assert reason_after == "KEY_EXPIRED_AFTER_GRACE"
 
 
 def test_key_id_cannot_be_reused():

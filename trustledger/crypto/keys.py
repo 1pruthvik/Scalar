@@ -23,8 +23,8 @@ def zeroize_bytearray(b: bytearray) -> None:
 
 
 def compute_fingerprint(public_key_bytes: bytes) -> str:
-    """Compute 16-hex fingerprint from SHA-256 of public key."""
-    return hashlib.sha256(public_key_bytes).hexdigest()[:16]
+    """Compute full 64-hex (256-bit) fingerprint from SHA-256 of public key."""
+    return hashlib.sha256(public_key_bytes).hexdigest()
 
 
 class HybridIdentityKeypair(NamedTuple):

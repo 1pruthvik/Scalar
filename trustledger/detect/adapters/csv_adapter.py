@@ -70,4 +70,5 @@ class EventAdapter:
             correlation_id=str(row["correlation_id"]) if row.get("correlation_id") else None,
             receipt_index=idx,
             order_uncertain=False,
+            offset_out_of_range=out_of_range,
         )

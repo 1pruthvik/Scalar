@@ -36,7 +36,7 @@ def test_canary_leak_protection():
         try:
             canary_key = "CANARY_SECRET_KEY_MARKER_" + secrets.token_hex(16)
             canary_body = "CANARY_BODY_CONTENT_" + secrets.token_hex(16)
-            
+
             dispatch({
                 "op": "setup",
                 "owners": {"res1": "actor1"},
@@ -44,7 +44,7 @@ def test_canary_leak_protection():
                 "disabled": [],
                 "key_material": canary_key,
             })
-            
+
             # Check all files in state dir for the canary key
             for f in Path(tmp_dir).iterdir():
                 if f.is_file():
@@ -63,10 +63,10 @@ def test_concurrent_requests_consistency():
         old_env = os.environ.get("TRACK4_STATE_DIR")
         os.environ["TRACK4_STATE_DIR"] = tmp_dir
         try:
-            actors = [f"user_{i}" for i in range(10)]
+            [f"user_{i}" for i in range(10)]
             owners = {f"res_{i}": f"user_{i}" for i in range(10)}
             contents = {f"res_{i}": f"data_{i}" for i in range(10)}
-            
+
             dispatch({
                 "op": "setup",
                 "owners": owners,
@@ -74,7 +74,7 @@ def test_concurrent_requests_consistency():
                 "disabled": [],
                 "key_material": "secret_key_mat",
             })
-            
+
             def worker_read(i):
                 req_id = f"req-{i}"
                 res = dispatch({
@@ -84,15 +84,15 @@ def test_concurrent_requests_consistency():
                     "request_id": req_id,
                 })
                 return res
-            
+
             with ThreadPoolExecutor(max_workers=8) as ex:
                 results = list(ex.map(worker_read, range(50)))
-                
+
             for res in results:
                 assert res["decision"] in ("allow", "deny")
                 if res["decision"] == "allow":
                     assert res["body"].startswith("data_")
-                    
+
         finally:
             if old_env:
                 os.environ["TRACK4_STATE_DIR"] = old_env
@@ -113,7 +113,7 @@ def test_state_isolation_between_directories():
                 "disabled": [],
                 "key_material": "km1",
             })
-            
+
             os.environ["TRACK4_STATE_DIR"] = dir2
             dispatch({
                 "op": "setup",
@@ -122,11 +122,11 @@ def test_state_isolation_between_directories():
                 "disabled": [],
                 "key_material": "km2",
             })
-            
+
             # u1 cannot read a1 in dir2
             res2 = dispatch({"op": "read", "actor": "u1", "asset": "a1", "request_id": "r1"})
             assert res2["decision"] == "deny"
-            
+
             # Switch back to dir1
             os.environ["TRACK4_STATE_DIR"] = dir1
             res1 = dispatch({"op": "read", "actor": "u1", "asset": "a1", "request_id": "r1"})

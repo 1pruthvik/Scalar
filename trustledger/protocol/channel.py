@@ -6,7 +6,7 @@ import struct
 from enum import Enum
 from typing import Dict, List, Optional, Tuple
 
-from trustledger.crypto.fec import ChunkFEC
+from trustledger.crypto.fec import CHUNK_SIZE, ChunkFEC
 
 FRAME_VERSION = 2
 FIXED_HEADER_FORMAT = ">BBIIIIQ32s32sH"
@@ -137,7 +137,7 @@ class ResilientChannel:
         expected_message_id: str,
         total_length: int,
     ) -> Tuple[bool, Optional[bytes], Optional[DeliveryFailureReason]]:
-        """Reorder, verify keyed chunk MACs, decode FEC, and verify whole-message MAC."""
+        """Reorder, validate header geometry and keyed chunk MACs, decode FEC, and verify whole-message MAC."""
         groups: Dict[int, Dict[int, bytes]] = {}
         expected_whole_tag: Optional[bytes] = None
         saw_any_packet = False
@@ -161,6 +161,12 @@ class ResilientChannel:
             ) = struct.unpack_from(FIXED_HEADER_FORMAT, p, 0)
 
             if version != FRAME_VERSION:
+                saw_auth_fail = True
+                continue
+            if k != self.k or m != self.m or pkt_total_len != total_length:
+                saw_auth_fail = True
+                continue
+            if chk_idx >= self.k + self.m:
                 saw_auth_fail = True
                 continue
             if msg_id_len == 0 or msg_id_len > MAX_MESSAGE_ID_BYTES:
@@ -207,7 +213,7 @@ class ResilientChannel:
                 groups[grp_idx] = {}
             groups[grp_idx][chk_idx] = chunk_payload
 
-        total_chunks_approx = (total_length + 16383) // 16384 if total_length > 0 else 1
+        total_chunks_approx = (total_length + CHUNK_SIZE - 1) // CHUNK_SIZE if total_length > 0 else 1
         expected_groups = (total_chunks_approx + self.k - 1) // self.k
 
         assembled_chunks: List[bytes] = []
@@ -217,7 +223,10 @@ class ResilientChannel:
                 reason = DeliveryFailureReason.AUTH_FAIL if (saw_auth_fail and not groups.get(g)) else DeliveryFailureReason.INCOMPLETE
                 return False, None, reason
 
-            lengths = [16384] * self.k
+            lengths = [
+                max(0, min(CHUNK_SIZE, total_length - (g * self.k + i) * CHUNK_SIZE))
+                for i in range(self.k)
+            ]
             try:
                 rec_group = self.fec.decode_group(groups[g], lengths)
                 assembled_chunks.extend(rec_group)

@@ -31,6 +31,9 @@ dev = [
 [project.scripts]
 trustledger = "trustledger.cli:main"
 
+[tool.setuptools.packages.find]
+include = ["trustledger*"]
+
 [tool.ruff]
 line-length = 100
 target-version = "py312"

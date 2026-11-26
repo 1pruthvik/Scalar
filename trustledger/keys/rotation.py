@@ -1,9 +1,11 @@
-"""Two-phase commit key rotation with dual-key acceptance and write-ahead log (WAL)."""
+"""Two-phase commit key rotation with dual-key grace acceptance and durable fsynced WAL."""
 import json
 import os
 import secrets
+import sys
+import time
 from pathlib import Path
-from typing import Any
+from typing import Any, Optional
 
 from trustledger.keys.lifecycle import KeyLifecycleManager, KeyState
 
@@ -17,9 +19,14 @@ class WALPhase(str):
 
 
 class RotationCoordinator:
-    """Orchestrates 2-Phase Commit key rotation with durable WAL."""
+    """Orchestrates 2-Phase Commit key rotation with durable fsynced WAL."""
 
-    def __init__(self, wal_dir: Path, lifecycle: KeyLifecycleManager, grace_period_seconds: float = DEFAULT_GRACE_PERIOD_SECONDS):
+    def __init__(
+        self,
+        wal_dir: Path,
+        lifecycle: KeyLifecycleManager,
+        grace_period_seconds: float = DEFAULT_GRACE_PERIOD_SECONDS,
+    ):
         self.wal_dir = Path(wal_dir)
         self.wal_dir.mkdir(parents=True, exist_ok=True)
         self.wal_file = self.wal_dir / "rotation.wal"
@@ -42,19 +49,21 @@ class RotationCoordinator:
         self._atomic_wal_write(wal_entry)
         return wal_entry
 
-    def commit_rotation(self, new_key_id: str) -> dict[str, Any]:
-        """Phase 2: Transition old key to GRACE, new key to ACTIVE, bump epoch, write COMMIT to WAL."""
+    def commit_rotation(self, new_key_id: str, now: Optional[float] = None) -> dict[str, Any]:
+        """Phase 2: Transition old key to GRACE (with cutoff timestamp), new key to ACTIVE, bump epoch."""
         wal_data = self.read_wal()
         if not wal_data or wal_data.get("phase") != WALPhase.PREPARED:
             raise RuntimeError("Cannot commit: No PREPARED rotation in WAL")
         if wal_data.get("new_key_id") != new_key_id:
             raise RuntimeError("WAL target key mismatch")
 
+        current_time = time.time() if now is None else now
+        grace_until = current_time + self.grace_period_seconds
+
         old_key_id = wal_data.get("old_key_id")
         if old_key_id:
-            self.lifecycle.transition_state(old_key_id, KeyState.GRACE)
+            self.lifecycle.transition_state(old_key_id, KeyState.GRACE, grace_until=grace_until)
 
-        # Bump epoch and activate new key
         self.lifecycle.current_epoch = wal_data["target_epoch"]
         self.lifecycle.transition_state(new_key_id, KeyState.ACTIVE)
 
@@ -63,13 +72,15 @@ class RotationCoordinator:
             "old_key_id": old_key_id,
             "new_key_id": new_key_id,
             "active_epoch": self.lifecycle.current_epoch,
+            "grace_until": grace_until,
         }
         self._atomic_wal_write(wal_entry)
         return wal_entry
 
     def abort_rotation(self, new_key_id: str) -> None:
         """Roll back prepared rotation."""
-        if self.lifecycle.get_key(new_key_id):
+        rec = self.lifecycle.get_key(new_key_id)
+        if rec and rec.state != KeyState.REVOKED:
             self.lifecycle.transition_state(new_key_id, KeyState.REVOKED)
         self._atomic_wal_write({"phase": WALPhase.ABORTED, "new_key_id": new_key_id})
 
@@ -80,6 +91,13 @@ class RotationCoordinator:
         return data
 
     def _atomic_wal_write(self, data: dict[str, Any]) -> None:
+        raw = json.dumps(data).encode("utf-8")
         tmp = self.wal_file.with_name(f"rotation.wal.tmp.{secrets.token_hex(4)}")
-        tmp.write_text(json.dumps(data), encoding="utf-8")
+        flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC
+        fd = os.open(str(tmp), flags, 0o600) if sys.platform != "win32" else os.open(str(tmp), flags)
+        try:
+            os.write(fd, raw)
+            os.fsync(fd)
+        finally:
+            os.close(fd)
         os.replace(tmp, self.wal_file)

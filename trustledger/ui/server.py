@@ -76,6 +76,8 @@ def _step_2() -> tuple[str, str]:
 
     init = HandshakeInitiator("alice", "client", c_key, CipherSuite.SUITE_HYBRID, trusted_peers=trust)
     resp = HandshakeResponder("srv1", "server", s_key, trusted_peers=trust)
+    if init.ephemeral_key is None:
+        raise RuntimeError("Ephemeral key not initialized")
     s_nonce, kem_ct, s_x, s_sig, _ = resp.process_client_hello_and_reply(
         init.identity,
         init.role,
@@ -309,6 +311,26 @@ class JudgeDashboardHandler(http.server.SimpleHTTPRequestHandler):
                 "version": "1.0.0",
                 "commit": _get_git_commit(),
                 "runtime": f"Python {sys.version.split()[0]} on {sys.platform}",
+                "demo_step_count": len(DEMO_STEPS),
+            })
+            return
+
+        if url.path == "/api/metrics":
+            repo_root = BASE_DIR.parent.parent
+            bench_path = repo_root / "build" / "bench-metrics.json"
+            eval_path = repo_root / "build" / "eval-metrics.json"
+            bench_data: dict[str, Any] = (
+                json.loads(bench_path.read_text(encoding="utf-8")) if bench_path.exists() else {}
+            )
+            eval_data: dict[str, Any] = (
+                json.loads(eval_path.read_text(encoding="utf-8")) if eval_path.exists() else {}
+            )
+            self._send_json({
+                "commit": _get_git_commit(),
+                "bench": bench_data,
+                "eval": eval_data,
+                "bench_measured": bench_path.exists(),
+                "eval_measured": eval_path.exists(),
             })
             return
 

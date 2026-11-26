@@ -1,7 +1,6 @@
 """Unit tests for Symmetric Ratchet, AD sensitivity, Recipient Binding, and Replay Protection."""
 import pytest
 
-from trustledger.crypto.aead import AssociatedData
 from trustledger.crypto.suites import CipherSuite
 from trustledger.protocol.ratchet import RatchetError, SymmetricRatchetSession
 
@@ -110,3 +109,25 @@ def test_out_of_order_delivery_within_window():
     # Replaying seq 1 or seq 2 afterwards must still fail
     with pytest.raises(RatchetError, match="Replay detected"):
         bob.decrypt_message(ct1, 1, "id-1-dup", "alice", "bob", "fp-bob", 1, total_length=5)
+
+
+def test_forged_packets_do_not_corrupt_ratchet_state():
+    """Pre-auth safety: forged packets with valid/future sequence numbers do not advance or break ratchet."""
+    alice_to_bob = b"A" * 32
+    bob_to_alice = b"B" * 32
+
+    alice = SymmetricRatchetSession("s1", CipherSuite.SUITE_PQ, "alice", "bob", "fp-bob", alice_to_bob, bob_to_alice)
+    bob = SymmetricRatchetSession("s1", CipherSuite.SUITE_PQ, "bob", "alice", "fp-alice", bob_to_alice, alice_to_bob)
+
+    ct0 = alice.encrypt_message(b"legit-0", message_id="legit-0")
+    ct1 = alice.encrypt_message(b"legit-1", message_id="legit-1")
+
+    # Attacker injects forged packet claiming future sequence 5 and current sequence 0
+    for forged_seq, forged_id in [(5, "forged-5"), (0, "forged-0")]:
+        with pytest.raises(ValueError, match="AEAD authentication failed"):
+            bob.decrypt_message(b"forged-bytes" * 3, forged_seq, forged_id, "alice", "bob", "fp-bob", 1, total_length=7)
+
+    # Legitimate messages 0 and 1 must still authenticate cleanly
+    assert bob.decrypt_message(ct0, 0, "legit-0", "alice", "bob", "fp-bob", 1, total_length=7) == b"legit-0"
+    assert bob.decrypt_message(ct1, 1, "legit-1", "alice", "bob", "fp-bob", 1, total_length=7) == b"legit-1"
+

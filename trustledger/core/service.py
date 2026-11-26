@@ -91,9 +91,14 @@ def dispatch(request: dict[str, Any]) -> dict[str, Any]:
 
         if op == "audit":
             request_id = _validate_identifier(request.get("request_id"), "request_id")
-            store.load_state()
+            state = store.load_state()
             _, k_audit = store.load_keys()
-            rec = audit_log.find_request(request_id, k_audit=k_audit)
+            rec = audit_log.find_request(
+                request_id,
+                k_audit=k_audit,
+                expected_last_seq=state.get("last_seq"),
+                expected_last_hash=state.get("last_hash"),
+            )
             if rec is None:
                 return {"error": "unknown_request"}
             return {
@@ -117,7 +122,7 @@ def dispatch(request: dict[str, Any]) -> dict[str, Any]:
             if actor in disabled_actors or actor in revoked_tombstones:
                 decision = "deny"
                 reason_code = "ACTOR_REVOKED_OR_DISABLED"
-            elif asset not in owners:
+            elif asset not in owners or asset not in state.get("contents", {}):
                 decision = "deny"
                 reason_code = "ASSET_NOT_FOUND"
             elif not hmac.compare_digest(owners[asset], actor):
@@ -167,7 +172,7 @@ def dispatch(request: dict[str, Any]) -> dict[str, Any]:
             if actor in disabled_actors or actor in revoked_tombstones:
                 decision = "deny"
                 reason_code = "ACTOR_REVOKED_OR_DISABLED"
-            elif asset not in owners:
+            elif asset not in owners or asset not in state.get("contents", {}):
                 decision = "deny"
                 reason_code = "ASSET_NOT_FOUND"
             elif not hmac.compare_digest(owners[asset], actor):

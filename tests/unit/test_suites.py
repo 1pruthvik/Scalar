@@ -61,36 +61,71 @@ def test_handshake_authenticated_key_exchange(suite):
 
 
 def test_forward_secrecy_against_leaked_long_term_keys():
-    """Forward secrecy test: leak all long-term identity keys; past session keys remain undecryptable."""
+    """Forward secrecy test: ephemeral keys deleted, distinct sessions differ, leaked long-term keys cannot decrypt."""
+    from trustledger.crypto.aead import AEADCipher, AssociatedData
+
     client_key = HybridIdentityKeypair.generate()
     server_key = HybridIdentityKeypair.generate()
     trust = _make_trust_store("alice", client_key, "srv1", server_key, CipherSuite.SUITE_HYBRID)
 
-    initiator = HandshakeInitiator("alice", "client", client_key, suite=CipherSuite.SUITE_HYBRID, trusted_peers=trust)
-    responder = HandshakeResponder("srv1", "server", server_key, trusted_peers=trust)
-
-    s_nonce, kem_ct, s_x_pk, s_sig, _ = responder.process_client_hello_and_reply(
-        client_id=initiator.identity,
-        client_role=initiator.role,
+    # Session 1
+    init1 = HandshakeInitiator("alice", "client", client_key, suite=CipherSuite.SUITE_HYBRID, trusted_peers=trust)
+    resp1 = HandshakeResponder("srv1", "server", server_key, trusted_peers=trust)
+    s_nonce1, kem_ct1, s_x_pk1, s_sig1, _ = resp1.process_client_hello_and_reply(
+        client_id=init1.identity,
+        client_role=init1.role,
         suite=CipherSuite.SUITE_HYBRID,
-        client_nonce=initiator.client_nonce,
-        client_kem_pk=initiator.ephemeral_key.kem_pk,
-        client_x25519_pk=initiator.ephemeral_key.x25519_pk,
+        client_nonce=init1.client_nonce,
+        client_kem_pk=init1.ephemeral_key.kem_pk,  # type: ignore[union-attr]
+        client_x25519_pk=init1.ephemeral_key.x25519_pk,  # type: ignore[union-attr]
     )
-
-    _c_sig, client_keys = initiator.process_server_hello_and_authenticate(
+    c_sig1, client_keys1 = init1.process_server_hello_and_authenticate(
         server_id="srv1",
         server_role="server",
         server_identity_dsa_pk=server_key.dsa_pk,
         server_identity_ed_pk=server_key.ed_pk,
-        server_nonce=s_nonce,
-        kem_ciphertext=kem_ct,
-        server_x25519_pk=s_x_pk,
-        server_signature=s_sig,
+        server_nonce=s_nonce1,
+        kem_ciphertext=kem_ct1,
+        server_x25519_pk=s_x_pk1,
+        server_signature=s_sig1,
     )
+    resp1.complete_handshake(client_key.dsa_pk, client_key.ed_pk, c_sig1)
 
-    assert client_keys.send_key is not None
-    assert len(client_keys.send_key) == 32
+    # (a) Ephemeral key material cleared immediately after derivation
+    assert init1.ephemeral_key is None
+    assert resp1._ikm is None
+
+    # Encrypt recorded traffic under session 1 key
+    ad = AssociatedData(1, int(CipherSuite.SUITE_HYBRID), "alice", "srv1", server_key.fingerprint, 1, client_keys1.session_id, 0, "m1", 0, 1, 11)
+    recorded_ct = AEADCipher(client_keys1.send_key).encrypt(b"past-secret", ad)
+
+    # (b) Session 2 with identical long-term keys produces completely different keys
+    init2 = HandshakeInitiator("alice", "client", client_key, suite=CipherSuite.SUITE_HYBRID, trusted_peers=trust)
+    resp2 = HandshakeResponder("srv1", "server", server_key, trusted_peers=trust)
+    s_nonce2, kem_ct2, s_x_pk2, s_sig2, _ = resp2.process_client_hello_and_reply(
+        client_id=init2.identity,
+        client_role=init2.role,
+        suite=CipherSuite.SUITE_HYBRID,
+        client_nonce=init2.client_nonce,
+        client_kem_pk=init2.ephemeral_key.kem_pk,  # type: ignore[union-attr]
+        client_x25519_pk=init2.ephemeral_key.x25519_pk,  # type: ignore[union-attr]
+    )
+    _c_sig2, client_keys2 = init2.process_server_hello_and_authenticate(
+        server_id="srv1",
+        server_role="server",
+        server_identity_dsa_pk=server_key.dsa_pk,
+        server_identity_ed_pk=server_key.ed_pk,
+        server_nonce=s_nonce2,
+        kem_ciphertext=kem_ct2,
+        server_x25519_pk=s_x_pk2,
+        server_signature=s_sig2,
+    )
+    assert client_keys1.send_key != client_keys2.send_key
+
+    # (c) Leaked long-term signing keys + session 2 keys cannot decrypt session 1 traffic
+    with pytest.raises(ValueError, match="AEAD authentication failed"):
+        AEADCipher(client_keys2.send_key).decrypt(recorded_ct, 0, ad)
+
 
 
 def test_unknown_key_share_defense():

@@ -1,8 +1,9 @@
-"""Symmetric per-message ratcheting session with out-of-order support, replay window, and recipient binding."""
+"""Symmetric per-message ratcheting session with pre-auth safety, out-of-order support, and replay binding."""
+from collections import OrderedDict
 import hashlib
 import hmac
 import os
-from typing import Dict, Optional, Set
+from typing import Dict, Optional, Set, Tuple
 
 from trustledger.crypto.aead import AEADCipher, AssociatedData
 from trustledger.crypto.suites import CipherSuite
@@ -44,18 +45,22 @@ class SymmetricRatchetSession:
         self._recv_next_seq = 0
         self._skipped_keys: Dict[int, bytes] = {}
         self._seen_sequences: Set[int] = set()
-        self._seen_message_ids: Set[str] = set()
+        self._seen_message_ids: OrderedDict[str, None] = OrderedDict()
         self._max_seen_ids = 5000
 
-    def _step_chain(self, chain: bytearray, label: bytes) -> bytes:
-        """Derive message key and update chain key via HMAC-SHA256."""
+    def _step_chain_pure(self, chain: bytes, label: bytes) -> Tuple[bytes, bytes]:
+        """Pure non-mutating chain step returning (msg_key, next_chain)."""
         msg_key = hmac.new(chain, label + b":msg", hashlib.sha256).digest()
         next_chain = hmac.new(chain, label + b":step", hashlib.sha256).digest()
-        chain[:] = next_chain
-        return msg_key
+        return msg_key, next_chain
 
-    def _get_recv_key_for_seq(self, sequence_number: int) -> bytes:
-        """Obtain per-sequence message key, buffering skipped keys for out-of-order delivery."""
+    def _peek_recv_key_for_seq(
+        self, sequence_number: int
+    ) -> Tuple[bytes, bytes, int, Dict[int, bytes], bool]:
+        """Compute key for sequence_number WITHOUT mutating instance state.
+
+        Returns (msg_key, new_chain_bytes, new_next_seq, new_skipped_additions, popped_from_skipped).
+        """
         if sequence_number < 0:
             raise RatchetError(f"Invalid negative sequence number: {sequence_number}")
 
@@ -63,26 +68,27 @@ class SymmetricRatchetSession:
             raise RatchetError(f"Replay detected: sequence {sequence_number} already received")
 
         if sequence_number < self._recv_next_seq:
-            msg_key = self._skipped_keys.pop(sequence_number, None)
+            msg_key = self._skipped_keys.get(sequence_number)
             if msg_key is None:
                 raise RatchetError(f"Replay detected: sequence {sequence_number} outside reorder window")
-            return msg_key
+            return msg_key, bytes(self._recv_chain), self._recv_next_seq, {}, True
 
         skip_count = sequence_number - self._recv_next_seq
         if skip_count > self.max_skipped_keys:
             raise RatchetError(f"Sequence jump {skip_count} exceeds max reorder window {self.max_skipped_keys}")
 
-        while self._recv_next_seq < sequence_number:
-            skipped_key = self._step_chain(self._recv_chain, b"send")
-            if len(self._skipped_keys) >= self.max_skipped_keys:
-                oldest_seq = min(self._skipped_keys)
-                self._skipped_keys.pop(oldest_seq, None)
-            self._skipped_keys[self._recv_next_seq] = skipped_key
-            self._recv_next_seq += 1
+        temp_chain = bytes(self._recv_chain)
+        temp_next = self._recv_next_seq
+        additions: Dict[int, bytes] = {}
 
-        msg_key = self._step_chain(self._recv_chain, b"send")
-        self._recv_next_seq += 1
-        return msg_key
+        while temp_next < sequence_number:
+            skipped_key, temp_chain = self._step_chain_pure(temp_chain, b"send")
+            additions[temp_next] = skipped_key
+            temp_next += 1
+
+        msg_key, temp_chain = self._step_chain_pure(temp_chain, b"send")
+        temp_next += 1
+        return msg_key, temp_chain, temp_next, additions, False
 
     def encrypt_message(
         self,
@@ -93,7 +99,8 @@ class SymmetricRatchetSession:
         total_length: Optional[int] = None,
     ) -> bytes:
         """Derive per-message key, encrypt payload, and delete message key."""
-        msg_key = self._step_chain(self._send_chain, b"send")
+        msg_key, next_chain = self._step_chain_pure(bytes(self._send_chain), b"send")
+        self._send_chain[:] = next_chain
         cipher = AEADCipher(msg_key)
 
         ad = AssociatedData(
@@ -131,7 +138,7 @@ class SymmetricRatchetSession:
         chunk_count: int = 1,
         total_length: int = 0,
     ) -> bytes:
-        """Verify recipient, guard against replay, derive/fetch key, and decrypt."""
+        """Verify recipient, guard against replay, decrypt, and ONLY commit ratchet state on success."""
         if recipient_id != self.local_id:
             raise RatchetError(f"Recipient mismatch: message meant for {recipient_id}, not {self.local_id}")
         if sender_id != self.peer_id:
@@ -140,7 +147,7 @@ class SymmetricRatchetSession:
         if message_id in self._seen_message_ids:
             raise RatchetError(f"Replay detected: duplicate message_id {message_id}")
 
-        msg_key = self._get_recv_key_for_seq(sequence_number)
+        msg_key, new_chain, new_next_seq, additions, from_skipped = self._peek_recv_key_for_seq(sequence_number)
         cipher = AEADCipher(msg_key)
 
         ad = AssociatedData(
@@ -164,13 +171,25 @@ class SymmetricRatchetSession:
             del cipher
             del msg_key
 
+        # Commit ratchet state ONLY AFTER AEAD authentication succeeds
+        if from_skipped:
+            self._skipped_keys.pop(sequence_number, None)
+        else:
+            self._recv_chain[:] = new_chain
+            self._recv_next_seq = new_next_seq
+            for sk_seq, sk_key in additions.items():
+                if len(self._skipped_keys) >= self.max_skipped_keys:
+                    oldest_seq = min(self._skipped_keys)
+                    self._skipped_keys.pop(oldest_seq, None)
+                self._skipped_keys[sk_seq] = sk_key
+
         self._seen_sequences.add(sequence_number)
         if len(self._seen_sequences) > self.max_skipped_keys * 4:
             min_keep = self._recv_next_seq - self.max_skipped_keys
             self._seen_sequences = {s for s in self._seen_sequences if s >= min_keep}
 
         if len(self._seen_message_ids) >= self._max_seen_ids:
-            self._seen_message_ids.clear()
-        self._seen_message_ids.add(message_id)
+            self._seen_message_ids.popitem(last=False)
+        self._seen_message_ids[message_id] = None
 
         return plaintext

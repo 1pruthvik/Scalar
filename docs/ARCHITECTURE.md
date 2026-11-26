@@ -42,10 +42,11 @@ TrustLedger is designed for high-assurance post-quantum zero-trust data access, 
 |                                                                                  |
 |  4. Explainable Detection Pipeline (NO AI / NO ML):                              |
 |     - Streaming Ingest -> Clock Alignment & Uncertainty Estimation               |
-|     - Approvals Context Join (valid_until_utc exclusive window matching)         |
+|     - Approvals Context Join (valid_from/valid_until_utc exclusive window)       |
 |     - Robust Non-Parametric Statistics: Median & Median Absolute Deviation (MAD) |
-|     - Rules: R-PRIV-1..5, R-DATA-1..3, R-CRED-1..4, R-LAT-1..3                   |
-|     - Candidate Lateral Movement Sequence Grouping & Active Containment Overlay  |
+|     - Rules: R-PRIV-1, R-PRIV-2, R-PRIV-3, R-PRIV-5, R-CRED-1, R-LAT-1, R-LAT-2, |
+|       and R-STAT-1                                                               |
+|     - Directed Service-Graph Path Traversal & Active Containment Overlay         |
 +==================================================================================+
 ```
 

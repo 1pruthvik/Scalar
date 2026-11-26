@@ -1,23 +1,20 @@
 """Interactive 5-Minute Live Demonstration Script for Stage 2 Review."""
-import base64
-import json
-import os
-import sys
+import datetime
 import tempfile
-import time
 from pathlib import Path
 
 import pqcrypto.sign.ml_dsa_65 as ml_dsa
 
 from trustledger.audit.logger import SignedAuditLogger
 from trustledger.audit.verifier import verify_log
-from trustledger.cluster.crash import CrashPointManager, RecoveryManager
+from trustledger.cluster.crash import RecoveryManager
 from trustledger.cluster.gossip import GossipCluster
 from trustledger.crypto.keys import HybridIdentityKeypair, TrustedPeerStore
 from trustledger.crypto.suites import CipherSuite
+from trustledger.detect.adapters.csv_adapter import EventAdapter
 from trustledger.detect.engine import DetectionPipeline
 from trustledger.fixtures import get_practice_dir
-from trustledger.keys.backup import BackupManager
+from trustledger.keys.backup import BackupError, BackupManager
 from trustledger.keys.lifecycle import KeyLifecycleManager, KeyState
 from trustledger.keys.rotation import RotationCoordinator
 from trustledger.protocol.handshake import HandshakeInitiator, HandshakeResponder
@@ -38,8 +35,8 @@ def run_demo() -> None:
     print_step(1, "Enrolling Identities & Generating Post-Quantum Keypairs")
     alice_key = HybridIdentityKeypair.generate()
     srv_key = HybridIdentityKeypair.generate()
-    print(f"Alice Identity Fingerprint : {alice_key.fingerprint} (ML-DSA-65 + Ed25519)")
-    print(f"Server Identity Fingerprint: {srv_key.fingerprint} (ML-DSA-65 + Ed25519)")
+    print(f"Alice Identity Fingerprint : {alice_key.fingerprint[:16]}... (ML-DSA-65 + Ed25519)")
+    print(f"Server Identity Fingerprint: {srv_key.fingerprint[:16]}... (ML-DSA-65 + Ed25519)")
 
     # Step 2: E2E PQ Messaging
     print_step(2, "End-to-End Post-Quantum & Hybrid Handshake + Ratchet")
@@ -50,7 +47,12 @@ def run_demo() -> None:
     resp = HandshakeResponder("srv1", "server", srv_key, trusted_peers=trust_store)
 
     s_nonce, kem_ct, s_x, s_sig, _ = resp.process_client_hello_and_reply(
-        init.identity, init.role, CipherSuite.SUITE_HYBRID, init.client_nonce, init.ephemeral_key.kem_pk, init.ephemeral_key.x25519_pk
+        init.identity,
+        init.role,
+        CipherSuite.SUITE_HYBRID,
+        init.client_nonce,
+        init.ephemeral_key.kem_pk,  # type: ignore[union-attr]
+        init.ephemeral_key.x25519_pk,  # type: ignore[union-attr]
     )
     c_sig, c_keys = init.process_server_hello_and_authenticate("srv1", "server", srv_key.dsa_pk, srv_key.ed_pk, s_nonce, kem_ct, s_x, s_sig)
     s_keys = resp.complete_handshake(alice_key.dsa_pk, alice_key.ed_pk, c_sig)
@@ -75,18 +77,24 @@ def run_demo() -> None:
         coord.prepare_rotation("key-v2", "ML-DSA-65", "pub2")
         print("Phase 2: Committing rotation to active epoch 2...")
         coord.commit_rotation("key-v2")
-        print(f"Active Key Post-Rotation: {lifecycle.get_active_key().key_id} (Epoch {lifecycle.current_epoch})")
-        print(f"Old Key State           : {lifecycle.get_key('key-v1').state} (Accepted during grace period)")
+        active = lifecycle.get_active_key()
+        old_rec = lifecycle.get_key("key-v1")
+        print(f"Active Key Post-Rotation: {active.key_id if active else 'none'} (Epoch {lifecycle.current_epoch})")
+        print(f"Old Key State           : {old_rec.state if old_rec else 'none'} (Accepted during grace period)")
 
-    # Step 4: Device Loss & Cluster Revocation
-    print_step(4, "Lost Device Scenario: Immediate Cluster Revocation")
+    # Step 4: Device Loss, Cluster Revocation & Owner Re-Enrollment
+    print_step(4, "Lost Device Scenario: Cluster Revocation & Owner Re-Enrollment")
     cluster = GossipCluster([f"node-{i:02d}" for i in range(8)])
-    t0 = time.monotonic()
-    prop_ms = cluster.revoke_globally("lost_device_user")
-    print(f"Revoked 'lost_device_user' across 8 cluster nodes in {prop_ms:.3f} ms.")
+    cluster.enroll_device_globally("alice", "alice-laptop-01")
+    cluster.enroll_device_globally("bob", "bob-phone-01")
+    prop_ms = cluster.revoke_device_globally("alice-laptop-01")
+    cluster.enroll_device_globally("alice", "alice-laptop-02")
+    print(f"Revoked 'alice-laptop-01' across 8 cluster nodes in {prop_ms:.3f} ms.")
     for n in cluster.nodes.values():
-        allowed, reason = n.can_access("lost_device_user", "lost_device_user")
-        assert not allowed
+        assert n.can_access("alice", "alice", device_key_id="alice-laptop-01")[0] is False
+        assert n.can_access("alice", "alice", device_key_id="alice-laptop-02")[0] is True
+        assert n.can_access("bob", "bob", device_key_id="bob-phone-01")[0] is True
+    print("Verified: Old device denied on all 8 nodes; re-enrolled 'alice-laptop-02' & peer 'bob-phone-01' allowed.")
 
     # Step 5: Crash Mid-Rotation & Recovery
     print_step(5, "Simulated Crash Mid-Rotation and Deterministic Recovery")
@@ -110,13 +118,12 @@ def run_demo() -> None:
     bm = BackupManager(sk, pk)
     bundle = bm.create_backup(100, [{"key_id": "k1", "state": "ACTIVE"}])
     print(f"Backup Created. Merkle Root: {bundle['manifest']['merkle_root'][:16]}...")
-    # Corrupt entry
     bad_bundle = dict(bundle)
     bad_bundle["manifest"] = dict(bundle["manifest"])
-    bad_bundle["manifest"]["backup_counter"] = 99  # Rollback attempt
+    bad_bundle["manifest"]["backup_counter"] = 99
     try:
         bm.verify_and_restore(bad_bundle)
-    except Exception as e:
+    except BackupError as e:
         print(f"Tamper Successfully Caught: {e}")
 
     # Step 7: Log Integrity & Free-Text Injection
@@ -124,9 +131,9 @@ def run_demo() -> None:
     with tempfile.TemporaryDirectory() as tmp_dir:
         lf = Path(tmp_dir) / "audit.log"
         logger = SignedAuditLogger(lf, "sig-01", sk, checkpoint_interval=5)
-        logger.append_entry("admin", "update", "evil\r\n{\"seq\": 999}\x00", "allow")
+        logger.append_entry("admin", "update", 'evil\r\n{"seq": 999}\x00', "allow")
         logger.finalize()
-        passed, reason, _ = verify_log(lf, pk)
+        _passed, reason, _ = verify_log(lf, pk)
         print(f"Offline Log Verification: {reason} (CRLF/NUL injections remain inert)")
 
     # Step 8: Behavioral Detection & Active Containment
@@ -137,13 +144,19 @@ def run_demo() -> None:
     for a in alerts:
         print(f"Alert [{a.severity.value}] {a.rule_id} on {a.identity}: {a.explanation[:85]}... (Quarantined: {a.quarantined})")
 
-    # Step 9: Clock Skew & Order Uncertainty
+    # Step 9: Real Clock Skew & Arrival Disorder Execution
     print_step(9, "Clock Skew Handling & Arrival Disorder Flagging")
-    print("Event evt-015 (+2000ms offset) aligned to collector timeline: 09:06:01.000Z.")
-    print("Arrival inversion evt-013 vs evt-014 flagged as order_uncertain without false replay alert.")
+    raw_events = EventAdapter().load_events(practice_dir / "events.csv")
+    DetectionPipeline(practice_dir / "approvals.json").process_events(raw_events)
+    e15 = next(e for e in raw_events if e.event_id == "evt-015")
+    e14 = next(e for e in raw_events if e.event_id == "evt-014")
+    e13 = next(e for e in raw_events if e.event_id == "evt-013")
+    corrected_dt = datetime.datetime.fromtimestamp(e15.corrected_time_epoch_ms / 1000.0, tz=datetime.timezone.utc)
+    print(f"Event {e15.event_id} (offset {e15.source_clock_offset_ms:+d}ms) aligned to {corrected_dt.isoformat()}.")
+    print(f"Arrival inversion {e14.event_id} (receipt={e14.receipt_index}) before {e13.event_id} (receipt={e13.receipt_index}): order_uncertain={e14.order_uncertain}.")
 
     print("\n=====================================================================")
-    print("Stage 2 Live Demonstration Completed Successfully in < 5 Minutes.")
+    print("Stage 2 Live Demonstration Completed Successfully.")
     print("=====================================================================")
 
 

@@ -30,7 +30,6 @@ class AssociatedData(NamedTuple):
         sess_b = self.session_id.encode("utf-8")
         msg_b = self.message_id.encode("utf-8")
 
-        f">BB{len(sender_b)}s{len(recip_b)}s{len(recip_fp_b)}sQI{len(sess_b)}sQ{len(msg_b)}sIIQ"
         header = struct.pack(
             ">BBHHH",
             self.protocol_version,

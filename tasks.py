@@ -42,7 +42,7 @@ def task_ui() -> int:
 
 
 def task_lint() -> int:
-    code = run_cmd([sys.executable, "-m", "ruff", "check", "trustledger"])
+    code = run_cmd([sys.executable, "-m", "ruff", "check", "."])
     if code != 0:
         return code
     return run_cmd([sys.executable, "-m", "mypy", "trustledger"])

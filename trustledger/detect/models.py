@@ -1,6 +1,6 @@
 """Normalized internal event and alert schemas for explainable detection."""
 from enum import Enum
-from typing import Any, NamedTuple
+from typing import Any, Dict, List, NamedTuple, Optional
 
 
 class AlertSeverity(str, Enum):
@@ -23,28 +23,29 @@ class NormalizedEvent(NamedTuple):
     role_before: str
     role_after: str
     outcome: str  # "success" | "allow" | "deny"
-    approval_id: str | None
-    session_id: str | None
-    correlation_id: str | None
+    approval_id: Optional[str]
+    session_id: Optional[str]
+    correlation_id: Optional[str]
     receipt_index: int
     order_uncertain: bool = False
+    offset_out_of_range: bool = False
 
 
 class Alert(NamedTuple):
     alert_id: str
     rule_id: str
     identity: str
-    services: list[str]
-    event_ids: list[str]
+    services: List[str]
+    event_ids: List[str]
     severity: AlertSeverity
     explanation: str
-    baseline_values_compared: dict[str, Any]
-    timestamps_with_uncertainty: dict[str, Any]
+    baseline_values_compared: Dict[str, Any]
+    timestamps_with_uncertainty: Dict[str, Any]
     time_to_alert_ms: float
     candidate_sequence: bool = False
     quarantined: bool = False
 
-    def to_dict(self) -> dict[str, Any]:
+    def to_dict(self) -> Dict[str, Any]:
         return {
             "alert_id": self.alert_id,
             "rule_id": self.rule_id,

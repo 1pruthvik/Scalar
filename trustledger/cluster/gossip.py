@@ -1,9 +1,9 @@
-"""Anti-entropy gossip protocol for cluster revocation convergence and propagation latency tracking."""
+"""Anti-entropy gossip protocol for in-process cluster revocation convergence and device re-enrollment."""
 import random
 import time
-from typing import NamedTuple
+from typing import Dict, List, NamedTuple
 
-from trustledger.cluster.node import ClusterNode
+from trustledger.cluster.node import ClusterNode, RevocationEntry
 
 
 class PropagationStats(NamedTuple):
@@ -15,46 +15,53 @@ class PropagationStats(NamedTuple):
 
 
 class GossipCluster:
-    """Simulated cluster of nodes synchronizing revocation tombstones via anti-entropy gossip."""
+    """Simulated in-process cluster synchronizing full revocation deltas via anti-entropy gossip."""
 
-    def __init__(self, node_ids: list[str]):
-        self.nodes: dict[str, ClusterNode] = {n_id: ClusterNode(n_id) for n_id in node_ids}
+    def __init__(self, node_ids: List[str]):
+        self.nodes: Dict[str, ClusterNode] = {n_id: ClusterNode(n_id) for n_id in node_ids}
         self.global_version = 0
 
-    def revoke_globally(self, actor: str) -> float:
-        """Initiate revocation on node 0 and measure propagation across the entire cluster."""
-        self.global_version += 1
-        ver = self.global_version
+    def enroll_device_globally(self, actor: str, device_key_id: str) -> None:
+        for node in self.nodes.values():
+            node.enroll_device(actor, device_key_id)
+
+    def _propagate_entry(self, entry: RevocationEntry) -> float:
         t0 = time.monotonic()
+        node_list = list(self.nodes.values())
+        seed_node = node_list[0]
+        seed_node.apply_revocation_entry(entry)
 
-        # Node 0 enforces immediately
-        first_node = list(self.nodes.values())[0]
-        first_node.apply_revocation(actor, ver)
-
-        # Anti-entropy gossip rounds until all nodes converge
-        rng = random.Random(ver)  # nosec B311 - deterministic seeded PRNG for simulation only
-        unconverged = set(self.nodes.keys()) - {first_node.node_id}
-
+        rng = random.Random(entry.version)  # nosec B311 - deterministic seeded PRNG for simulation only
         round_count = 0
-        while unconverged and round_count < 100:
+        while round_count < 200:
+            if all(n.revocation_version >= entry.version for n in node_list):
+                break
             round_count += 1
-            # In each round, nodes gossip with a peer
-            for n_id, node in list(self.nodes.items()):
-                target_id = rng.choice(list(self.nodes.keys()))
-                target = self.nodes[target_id]
+            for node in node_list:
+                target = rng.choice(node_list)
                 if node.revocation_version > target.revocation_version:
-                    target.apply_revocation(actor, node.revocation_version)
-                    unconverged.discard(target_id)
+                    target.sync_revocation_delta(node.revocation_log)
                 elif target.revocation_version > node.revocation_version:
-                    node.apply_revocation(actor, target.revocation_version)
-                    unconverged.discard(n_id)
+                    node.sync_revocation_delta(target.revocation_log)
 
         t1 = time.monotonic()
-        return (t1 - t0) * 1000.0  # ms
+        return (t1 - t0) * 1000.0
+
+    def revoke_globally(self, actor: str) -> float:
+        """Revoke an actor on node 0 and gossip full revocation delta until all nodes converge."""
+        self.global_version += 1
+        entry = RevocationEntry(version=self.global_version, kind="actor", target=actor)
+        return self._propagate_entry(entry)
+
+    def revoke_device_globally(self, device_key_id: str) -> float:
+        """Revoke a lost device key on node 0 and gossip until all nodes enforce it."""
+        self.global_version += 1
+        entry = RevocationEntry(version=self.global_version, kind="device_key", target=device_key_id)
+        return self._propagate_entry(entry)
 
     def measure_propagation_distribution(self, n_runs: int = 50) -> PropagationStats:
-        """Measure p50/p95/max latency distribution over N runs."""
-        latencies: list[float] = []
+        """Measure p50/p95/max latency distribution and actual converged node count over N runs."""
+        latencies: List[float] = []
         for i in range(n_runs):
             dur = self.revoke_globally(f"bad_actor_{i}")
             latencies.append(dur)
@@ -62,13 +69,17 @@ class GossipCluster:
         latencies.sort()
         n = len(latencies)
         p50 = latencies[int(n * 0.50)]
-        p95 = latencies[int(n * 0.95)]
+        p95 = latencies[min(n - 1, int(n * 0.95))]
         max_lat = latencies[-1]
+
+        converged = sum(
+            1 for node in self.nodes.values() if node.revocation_version == self.global_version
+        )
 
         return PropagationStats(
             p50_ms=p50,
             p95_ms=p95,
             max_ms=max_lat,
-            converged_nodes=len(self.nodes),
+            converged_nodes=converged,
             total_nodes=len(self.nodes),
         )

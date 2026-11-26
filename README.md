@@ -48,18 +48,18 @@ Measured locally on **Windows AMD64 (8 CPUs, Python 3.13.14)** via `python -m be
 
 | Metric | Measured Result | Command |
 |---|---|---|
-| **Adapter Process Cold Start (p50)** | **183.21 ms** | `python -m bench.benchmark` |
-| **Adapter Process Cold Start (p95)** | **224.31 ms** | `python -m bench.benchmark` |
-| **PQ Authenticated Handshake Latency** | **2.19 ms** | `python -m bench.benchmark` |
-| **Symmetric Ratchet Throughput** | **33,278.9 msgs/sec** | `python -m bench.benchmark` |
-| **Cluster Revocation Propagation (p50)** | **0.025 ms** (10 nodes) | `python -m bench.benchmark` |
-| **Audit Log Append + Fsync** | **424.9 entries/sec** | `python -m bench.benchmark` |
-| **Audit Log Offline Verification (200 records)** | **81.7 ms** | `python -m bench.benchmark` |
-| **Detector Streaming Throughput (bench)** | **64,841.4 events/sec** | `python -m bench.benchmark` |
-| **Detector Eval Mean Throughput (10 seeds)** | **39,397.55 events/sec** | `python -m eval.evaluate` |
-| **Detector Mean Precision / Recall / F1** | **1.0 / 0.5 / 0.6667** | `python -m eval.evaluate` |
-| **Detector False Alerts / 1,000 Benign** | **0.0** | `python -m eval.evaluate` |
-| **Detector Median Time to Alert** | **1.2 ms** | `python -m eval.evaluate` |
+| **Adapter Process Cold Start (p50)** | **164.62 ms** | `python -m bench.benchmark` |
+| **Adapter Process Cold Start (p95)** | **317.95 ms** | `python -m bench.benchmark` |
+| **PQ Authenticated Handshake Latency** | **2.13 ms** | `python -m bench.benchmark` |
+| **Symmetric Ratchet Throughput** | **32,465.8 msgs/sec** | `python -m bench.benchmark` |
+| **Cluster Revocation Propagation (p50)** | **0.036 ms** (10 nodes) | `python -m bench.benchmark` |
+| **Audit Log Append + Fsync** | **269.5 entries/sec** | `python -m bench.benchmark` |
+| **Audit Log Offline Verification (200 records)** | **123.52 ms** | `python -m bench.benchmark` |
+| **Detector Streaming Throughput (bench)** | **24,043.8 events/sec** | `python -m bench.benchmark` |
+| **Detector Eval Mean Throughput (10 seeds)** | **33,085.48 events/sec** | `python -m eval.evaluate` |
+| **Detector Mean Precision / Recall / F1** | **0.9575 / 1.0 / 0.9781** | `python -m eval.evaluate` |
+| **Detector False Alerts / 1,000 Benign** | **1.8** | `python -m eval.evaluate` |
+| **Detector Median Time to Alert** | **0.0292 ms** | `python -m eval.evaluate` |
 
 *(Note: Windows Python subprocess spawn overhead accounts for the higher adapter cold-start latency compared to Linux containers.)*
 

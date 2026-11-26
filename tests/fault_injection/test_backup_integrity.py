@@ -40,12 +40,10 @@ def test_backup_tampering_and_rollback_rejection():
     with pytest.raises(BackupError, match="REPLACED_OR_INVALID_SIGNATURE"):
         mgr.verify_and_restore(bundle2)
 
-    # 4. Entry corruption / bit flip
+    # 4. Entry corruption / bit flip with unchanged declared hash (must fail ENTRY_HASH_MISMATCH before AEAD)
     bundle3 = mgr.create_backup(backup_counter=202, key_records=entries)
-    # Tamper entry blob
     bad_blob = bytearray.fromhex(bundle3["entries"][0]["blob_hex"])
     bad_blob[15] ^= 0xFF
     bundle3["entries"][0]["blob_hex"] = bad_blob.hex()
-    bundle3["entries"][0]["hash"] = "ff" * 32
     with pytest.raises(BackupError, match="ENTRY_HASH_MISMATCH|MERKLE_ROOT_MISMATCH"):
         mgr.verify_and_restore(bundle3)

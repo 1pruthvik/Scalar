@@ -8,11 +8,11 @@ import sys
 from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
 
-from trustledger.core.store import IntegrityError, canonical_json_bytes
+from trustledger.core.store import GENESIS_HASH, IntegrityError, canonical_json_bytes
 
 
 class AuditLog:
-    """Manages append-only canonical audit logging."""
+    """Manages append-only canonical audit logging with full chain verification."""
 
     def __init__(self, audit_path: Path):
         self.audit_path = audit_path
@@ -69,11 +69,16 @@ class AuditLog:
 
         return record_hash, full_record
 
-    def _verify_record(self, rec: Dict[str, Any], k_audit: bytes) -> None:
-        """Verify record hash and HMAC using k_audit; fail closed on mismatch."""
+    def _verify_record(self, rec: Dict[str, Any], k_audit: bytes, expected_seq: int, expected_prev_hash: str) -> str:
+        """Verify record sequence, prev_hash, hash, and HMAC using k_audit; fail closed on mismatch."""
+        if rec.get("seq") != expected_seq:
+            raise IntegrityError(f"Audit sequence gap: expected {expected_seq}, got {rec.get('seq')}")
+        prev_hash = str(rec.get("prev_hash", ""))
+        if not hmac.compare_digest(prev_hash, expected_prev_hash):
+            raise IntegrityError(f"Audit chain break at seq {expected_seq}")
+
         core_keys = ("actor", "asset", "decision", "op", "prev_hash", "reason_code", "request_id", "seq", "timestamp")
         record_core = {k: rec[k] for k in core_keys if k in rec}
-        prev_hash = str(rec.get("prev_hash", ""))
 
         hasher = hashlib.sha256()
         hasher.update(prev_hash.encode("ascii"))
@@ -88,13 +93,26 @@ class AuditLog:
         if not hmac.compare_digest(recorded_mac, expected_mac):
             raise IntegrityError("Audit record MAC verification failed.")
 
-    def find_request(self, request_id: str, k_audit: Optional[bytes] = None) -> Optional[Dict[str, Any]]:
-        """Scan audit log from end to beginning to find matching request_id and verify integrity."""
+        return recorded_hash
+
+    def find_request(
+        self,
+        request_id: str,
+        k_audit: Optional[bytes] = None,
+        expected_last_seq: Optional[int] = None,
+        expected_last_hash: Optional[str] = None,
+    ) -> Optional[Dict[str, Any]]:
+        """Verify full hash-chain continuity and find matching request_id."""
         if not self.audit_path.exists():
             return None
         with open(self.audit_path, "r", encoding="utf-8") as f:
             lines = f.readlines()
-        for line in reversed(lines):
+
+        expected_seq = 1
+        expected_prev = GENESIS_HASH
+        found: Optional[Dict[str, Any]] = None
+
+        for line in lines:
             stripped = line.strip()
             if not stripped:
                 continue
@@ -103,7 +121,15 @@ class AuditLog:
             except json.JSONDecodeError as err:
                 raise IntegrityError("Corrupted JSON in audit log.") from err
             if k_audit is not None:
-                self._verify_record(rec, k_audit)
+                expected_prev = self._verify_record(rec, k_audit, expected_seq, expected_prev)
+                expected_seq += 1
             if rec.get("request_id") == request_id:
-                return rec
-        return None
+                found = rec
+
+        if k_audit is not None:
+            if expected_last_seq is not None and (expected_seq - 1) != expected_last_seq:
+                raise IntegrityError("Audit log truncated or out of sync with state last_seq.")
+            if expected_last_hash is not None and not hmac.compare_digest(expected_prev, expected_last_hash):
+                raise IntegrityError("Audit log tail hash does not match state last_hash.")
+
+        return found

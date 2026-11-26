@@ -19,6 +19,38 @@ from trustledger.crypto.keys import (
 from trustledger.crypto.suites import CipherSuite
 
 PROTOCOL_VERSION = 1
+ML_DSA_65_SIG_SIZE = 3309
+ED25519_SIG_SIZE = 64
+
+
+def _lp(data: bytes) -> bytes:
+    """Length-prefix a byte string with a 4-byte big-endian unsigned length."""
+    return struct.pack(">I", len(data)) + data
+
+
+def _verify_peer_signature(
+    suite: CipherSuite,
+    dsa_pk: bytes,
+    ed_pk: Optional[bytes],
+    digest: bytes,
+    signature: bytes,
+    role_label: str,
+) -> None:
+    expected_len = ML_DSA_65_SIG_SIZE + (ED25519_SIG_SIZE if suite == CipherSuite.SUITE_HYBRID else 0)
+    if len(signature) != expected_len:
+        raise HandshakeError(
+            f"{role_label} signature length mismatch: expected {expected_len}, got {len(signature)}"
+        )
+    if not ml_dsa.verify(dsa_pk, digest, signature[:ML_DSA_65_SIG_SIZE]):
+        raise HandshakeError(f"{role_label} ML-DSA-65 signature verification failed")
+    if suite == CipherSuite.SUITE_HYBRID:
+        if not ed_pk:
+            raise HandshakeError(f"Missing {role_label.lower()} Ed25519 public key")
+        ed_pub = ed25519.Ed25519PublicKey.from_public_bytes(ed_pk)
+        try:
+            ed_pub.verify(signature[ML_DSA_65_SIG_SIZE:], digest)
+        except Exception as err:
+            raise HandshakeError(f"{role_label} Ed25519 signature verification failed") from err
 
 
 class HandshakeError(ValueError):
@@ -51,21 +83,23 @@ class HandshakeInitiator:
         self.suite = suite
         self.trusted_peers = trusted_peers
         self.client_nonce = secrets.token_bytes(32)
-        self.ephemeral_key = EphemeralKEMKeypair.generate(suite)
+        self.ephemeral_key: Optional[EphemeralKEMKeypair] = EphemeralKEMKeypair.generate(suite)
         self.transcript = hashlib.sha256()
 
         self._record_client_hello()
 
     def _record_client_hello(self) -> bytes:
+        if self.ephemeral_key is None:
+            raise RuntimeError("Ephemeral key not initialized")
         parts = [
             struct.pack(">BB", PROTOCOL_VERSION, self.suite),
-            self.identity.encode("utf-8"),
-            self.role.encode("utf-8"),
-            self.client_nonce,
-            self.ephemeral_key.kem_pk,
+            _lp(self.identity.encode("utf-8")),
+            _lp(self.role.encode("utf-8")),
+            _lp(self.client_nonce),
+            _lp(self.ephemeral_key.kem_pk),
         ]
         if self.suite == CipherSuite.SUITE_HYBRID and self.ephemeral_key.x25519_pk:
-            parts.append(self.ephemeral_key.x25519_pk)
+            parts.append(_lp(self.ephemeral_key.x25519_pk))
         data = b"".join(parts)
         self.transcript.update(data)
         return data
@@ -84,6 +118,8 @@ class HandshakeInitiator:
         """Verify pinned server key, verify signature, and produce client auth signature."""
         if self.trusted_peers is None:
             raise HandshakeError("TrustedPeerStore not configured; failing closed")
+        if self.ephemeral_key is None:
+            raise HandshakeError("Ephemeral key already consumed")
 
         try:
             server_fp = self.trusted_peers.verify_peer_key(
@@ -93,13 +129,13 @@ class HandshakeInitiator:
             raise HandshakeError(str(err)) from err
 
         parts = [
-            server_id.encode("utf-8"),
-            server_role.encode("utf-8"),
-            server_nonce,
-            kem_ciphertext,
+            _lp(server_id.encode("utf-8")),
+            _lp(server_role.encode("utf-8")),
+            _lp(server_nonce),
+            _lp(kem_ciphertext),
         ]
         if self.suite == CipherSuite.SUITE_HYBRID and server_x25519_pk:
-            parts.append(server_x25519_pk)
+            parts.append(_lp(server_x25519_pk))
         self.transcript.update(b"".join(parts))
 
         kem_secret = ml_kem.decrypt(self.ephemeral_key.kem_sk, kem_ciphertext)
@@ -115,16 +151,14 @@ class HandshakeInitiator:
         ikm = b"".join(shared_secrets)
         transcript_hash = self.transcript.digest()
 
-        if not ml_dsa.verify(server_identity_dsa_pk, transcript_hash, server_signature[:3309]):
-            raise HandshakeError("Server ML-DSA-65 signature verification failed")
-        if self.suite == CipherSuite.SUITE_HYBRID:
-            if not server_identity_ed_pk:
-                raise HandshakeError("Missing server Ed25519 public key")
-            ed_pub = ed25519.Ed25519PublicKey.from_public_bytes(server_identity_ed_pk)
-            try:
-                ed_pub.verify(server_signature[3309:], transcript_hash)
-            except Exception as err:
-                raise HandshakeError("Server Ed25519 signature verification failed") from err
+        _verify_peer_signature(
+            self.suite,
+            server_identity_dsa_pk,
+            server_identity_ed_pk,
+            transcript_hash,
+            server_signature,
+            "Server",
+        )
 
         client_dsa_sig = ml_dsa.sign(self.identity_key.dsa_sk, transcript_hash)
         client_sig = client_dsa_sig
@@ -135,11 +169,11 @@ class HandshakeInitiator:
         client_fp = self.identity_key.fingerprint_for_suite(self.suite)
 
         info = (
-            transcript_hash
-            + client_fp.encode("ascii")
-            + server_fp.encode("ascii")
-            + self.role.encode("utf-8")
-            + server_role.encode("utf-8")
+            _lp(transcript_hash)
+            + _lp(client_fp.encode("ascii"))
+            + _lp(server_fp.encode("ascii"))
+            + _lp(self.role.encode("utf-8"))
+            + _lp(server_role.encode("utf-8"))
             + struct.pack(">BB", PROTOCOL_VERSION, self.suite)
         )
 
@@ -154,7 +188,8 @@ class HandshakeInitiator:
         recv_key = key_material[32:]
         session_id = hashlib.sha256(transcript_hash + self.client_nonce + server_nonce).hexdigest()[:32]
 
-        del self.ephemeral_key
+        # Delete ephemeral private key reference immediately after derivation
+        self.ephemeral_key = None
 
         keys = SessionKeys(
             session_id=session_id,
@@ -183,6 +218,7 @@ class HandshakeResponder:
         self.trusted_peers = trusted_peers
         self.server_nonce = secrets.token_bytes(32)
         self.transcript = hashlib.sha256()
+        self._ikm: Optional[bytes] = None
 
     def process_client_hello_and_reply(
         self,
@@ -204,13 +240,13 @@ class HandshakeResponder:
 
         parts = [
             struct.pack(">BB", PROTOCOL_VERSION, suite),
-            client_id.encode("utf-8"),
-            client_role.encode("utf-8"),
-            client_nonce,
-            client_kem_pk,
+            _lp(client_id.encode("utf-8")),
+            _lp(client_role.encode("utf-8")),
+            _lp(client_nonce),
+            _lp(client_kem_pk),
         ]
         if suite == CipherSuite.SUITE_HYBRID and client_x25519_pk:
-            parts.append(client_x25519_pk)
+            parts.append(_lp(client_x25519_pk))
         self.transcript.update(b"".join(parts))
 
         kem_ciphertext, kem_secret = ml_kem.encrypt(client_kem_pk)
@@ -228,17 +264,18 @@ class HandshakeResponder:
             client_x_pub = x25519.X25519PublicKey.from_public_bytes(client_x25519_pk)
             x_secret = server_x_sk.exchange(client_x_pub)
             shared_secrets.append(x_secret)
+            del server_x_sk
 
-        self.ikm = b"".join(shared_secrets)
+        self._ikm = b"".join(shared_secrets)
 
         resp_parts = [
-            self.identity.encode("utf-8"),
-            self.role.encode("utf-8"),
-            self.server_nonce,
-            kem_ciphertext,
+            _lp(self.identity.encode("utf-8")),
+            _lp(self.role.encode("utf-8")),
+            _lp(self.server_nonce),
+            _lp(kem_ciphertext),
         ]
         if suite == CipherSuite.SUITE_HYBRID and server_x_pk_bytes:
-            resp_parts.append(server_x_pk_bytes)
+            resp_parts.append(_lp(server_x_pk_bytes))
         self.transcript.update(b"".join(resp_parts))
 
         transcript_hash = self.transcript.digest()
@@ -266,6 +303,8 @@ class HandshakeResponder:
         """Verify pinned client key, verify client auth signature, and derive final session keys."""
         if self.trusted_peers is None:
             raise HandshakeError("TrustedPeerStore not configured; failing closed")
+        if self._ikm is None:
+            raise HandshakeError("Handshake IKM already consumed or not initialized")
 
         try:
             client_fp = self.trusted_peers.verify_peer_key(
@@ -276,25 +315,23 @@ class HandshakeResponder:
 
         transcript_hash = self.transcript.digest()
 
-        if not ml_dsa.verify(client_identity_dsa_pk, transcript_hash, client_signature[:3309]):
-            raise HandshakeError("Client ML-DSA-65 signature verification failed")
-        if self.suite == CipherSuite.SUITE_HYBRID:
-            if not client_identity_ed_pk:
-                raise HandshakeError("Missing client Ed25519 public key")
-            ed_pub = ed25519.Ed25519PublicKey.from_public_bytes(client_identity_ed_pk)
-            try:
-                ed_pub.verify(client_signature[3309:], transcript_hash)
-            except Exception as err:
-                raise HandshakeError("Client Ed25519 signature verification failed") from err
+        _verify_peer_signature(
+            self.suite,
+            client_identity_dsa_pk,
+            client_identity_ed_pk,
+            transcript_hash,
+            client_signature,
+            "Client",
+        )
 
         server_fp = self.identity_key.fingerprint_for_suite(self.suite)
 
         info = (
-            transcript_hash
-            + client_fp.encode("ascii")
-            + server_fp.encode("ascii")
-            + self.client_role.encode("utf-8")
-            + self.role.encode("utf-8")
+            _lp(transcript_hash)
+            + _lp(client_fp.encode("ascii"))
+            + _lp(server_fp.encode("ascii"))
+            + _lp(self.client_role.encode("utf-8"))
+            + _lp(self.role.encode("utf-8"))
             + struct.pack(">BB", PROTOCOL_VERSION, self.suite)
         )
 
@@ -304,12 +341,12 @@ class HandshakeResponder:
             salt=transcript_hash,
             info=info,
         )
-        key_material = hkdf.derive(self.ikm)
+        key_material = hkdf.derive(self._ikm)
         recv_key = key_material[:32]
         send_key = key_material[32:]
         session_id = hashlib.sha256(transcript_hash + self.client_nonce + self.server_nonce).hexdigest()[:32]
 
-        del self.ikm
+        self._ikm = None
 
         return SessionKeys(
             session_id=session_id,
