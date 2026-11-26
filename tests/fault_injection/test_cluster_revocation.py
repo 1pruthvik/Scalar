@@ -1,0 +1,31 @@
+"""Cluster revocation gossip convergence and propagation latency tests."""
+from trustledger.cluster.gossip import GossipCluster
+
+
+def test_cluster_revocation_gossip_convergence():
+    node_ids = [f"node-{i:02d}" for i in range(12)]
+    cluster = GossipCluster(node_ids)
+
+    # All nodes initially allow user-alex
+    for n in cluster.nodes.values():
+        allowed, _ = n.can_access("user-alex", "user-alex")
+        assert allowed is True
+
+    # Revoke user-alex globally
+    lat_ms = cluster.revoke_globally("user-alex")
+    assert lat_ms >= 0.0
+
+    # Verify all 12 nodes converged and reject user-alex
+    for n in cluster.nodes.values():
+        allowed, reason = n.can_access("user-alex", "user-alex")
+        assert allowed is False
+        assert reason == "ACTOR_REVOKED"
+
+
+def test_propagation_latency_distribution():
+    cluster = GossipCluster([f"node-{i}" for i in range(8)])
+    stats = cluster.measure_propagation_distribution(n_runs=20)
+    assert stats.converged_nodes == 8
+    assert stats.p50_ms >= 0.0
+    assert stats.p95_ms >= stats.p50_ms
+    assert stats.max_ms >= stats.p95_ms
