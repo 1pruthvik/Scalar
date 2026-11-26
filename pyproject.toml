@@ -48,3 +48,4 @@ ignore_missing_imports = true
 minversion = "7.0"
 addopts = "-q --timeout=30"
 testpaths = ["tests"]
+pythonpath = ["."]
