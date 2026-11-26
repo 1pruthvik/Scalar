@@ -39,9 +39,9 @@ def run_evaluation(num_seeds: int = 10, out_path: Path | None = None) -> dict[st
             duration = time.monotonic() - t0
 
             throughputs.append(len(events_raw) / duration if duration > 0 else 0.0)
-            per_event_ms = (duration * 1000.0) / len(events_raw) if events_raw else 0.0
             for a in alerts:
-                alert_latencies_ms.append(max(a.time_to_alert_ms, per_event_ms))
+                if a.time_to_alert_ms is not None:
+                    alert_latencies_ms.append(a.time_to_alert_ms)
 
             alerted_event_ids = set()
             for a in alerts:
@@ -54,7 +54,8 @@ def run_evaluation(num_seeds: int = 10, out_path: Path | None = None) -> dict[st
             prec = tp / (tp + fp) if (tp + fp) > 0 else 1.0
             rec = tp / (tp + fn) if (tp + fn) > 0 else 0.0
             f1 = (2 * prec * rec) / (prec + rec) if (prec + rec) > 0 else 0.0
-            far = fp / 1.5  # Per 1000 benign (1500 benign events)
+            num_benign = sum(1 for lbl in labels.values() if lbl == "benign")
+            far = fp / (num_benign / 1000.0) if num_benign > 0 else 0.0
 
             precisions.append(prec)
             recalls.append(rec)

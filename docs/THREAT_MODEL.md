@@ -39,3 +39,8 @@ This document outlines the assets, adversary models, trust boundaries, assumptio
 2. **PKI Scope:** Peer authentication relies on out-of-band key pinning in `TrustedPeerStore`, not a full X.509 certificate authority or revocation distribution point.
 3. **Side-Channel Timing:** Cryptographic primitives rely on vetted C libraries (`pqcrypto`, `cryptography`), but high-level Python code cannot guarantee cycle-constant-time execution.
 4. **Synthetic Event Limits:** Compliance on the 22-event practice dataset proves functional compatibility; it does not constitute an operational guarantee against unseen zero-day attacks.
+5. **Simulated Cluster Gossip:** Cluster revocation nodes run as an in-process simulated anti-entropy gossip layer; measured propagation reflects localhost simulation, not multi-datacenter network RTT.
+6. **Judged-Core At-Rest Confidentiality:** Judged-core stored asset bodies rely on OS file permissions (`0600`/`0700`) because third-party AEAD libraries are excluded from the judged fast-path import tier.
+7. **FEC & AEAD Layer Separation:** The Reed-Solomon FEC channel uses keyed HMAC-SHA256 chunk and whole-message tags, while end-to-end payload confidentiality comes from the ChaCha20-Poly1305 AEAD ratchet layer; the two layers are tested separately.
+8. **Detector Scope:** The detector uses deterministic rules + median/MAD non-parametric statistics only (zero ML); evaluation is on synthetic + public practice data, not a production dataset.
+9. **Memory Zeroization:** Ephemeral key deletion/zeroization in Python is best-effort due to interpreter garbage collection and immutable `bytes` objects.

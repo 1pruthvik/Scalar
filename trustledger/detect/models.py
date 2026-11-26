@@ -29,6 +29,7 @@ class NormalizedEvent(NamedTuple):
     receipt_index: int
     order_uncertain: bool = False
     offset_out_of_range: bool = False
+    uncertainty_ms: float = 0.0
 
 
 class Alert(NamedTuple):
@@ -41,7 +42,7 @@ class Alert(NamedTuple):
     explanation: str
     baseline_values_compared: Dict[str, Any]
     timestamps_with_uncertainty: Dict[str, Any]
-    time_to_alert_ms: float
+    time_to_alert_ms: Optional[float] = None
     candidate_sequence: bool = False
     quarantined: bool = False
 

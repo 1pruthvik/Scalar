@@ -170,10 +170,16 @@ class KeyLifecycleManager:
             return True, "ACTIVE_KEY"
         if rec.state == KeyState.GRACE:
             check_now = time.time() if now is None else now
-            if rec.grace_until is not None and check_now > rec.grace_until:
+            if rec.grace_until is not None and check_now >= rec.grace_until:
+                self.transition_state(key_id, KeyState.RETIRED)
                 return False, "KEY_EXPIRED_AFTER_GRACE"
             return True, "GRACE_KEY"
         return False, "KEY_INVALID"
+
+    def is_key_acceptable(self, key_id: str, now: Optional[float] = None) -> bool:
+        """Return True if key_id is currently acceptable (ACTIVE or within GRACE deadline)."""
+        ok, _ = self.verify_key_for_request(key_id, now=now)
+        return ok
 
     def get_key(self, key_id: str) -> Optional[KeyLifecycleRecord]:
         return self._keys.get(key_id)

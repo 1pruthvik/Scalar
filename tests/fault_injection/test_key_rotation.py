@@ -33,16 +33,38 @@ def test_two_phase_commit_key_rotation():
         assert lifecycle.get_key("key-v1").state == KeyState.GRACE
         assert lifecycle.current_epoch == 2
 
-        # Dual-key acceptance within grace window
-        ok_new, _ = lifecycle.verify_key_for_request("key-v2", now=coord_t0 + 100.0)
-        ok_old_grace, _ = lifecycle.verify_key_for_request("key-v1", now=coord_t0 + 100.0)
-        assert ok_new is True
-        assert ok_old_grace is True
+        # Dual-key acceptance within grace window (injected clock before deadline)
+        deadline = commit["grace_until"]
+        assert lifecycle.is_key_acceptable("key-v2", now=deadline - 1.0) is True
+        assert lifecycle.is_key_acceptable("key-v1", now=deadline - 1.0) is True
 
-        # Cutoff enforcement after grace period expires
-        ok_old_after, reason_after = lifecycle.verify_key_for_request("key-v1", now=coord_t0 + 301.0)
+        # Cutoff enforcement after grace period expires (monotonic GRACE -> RETIRED)
+        assert lifecycle.is_key_acceptable("key-v1", now=deadline + 1.0) is False
+        ok_old_after, reason_after = lifecycle.verify_key_for_request("key-v1", now=deadline + 1.0)
         assert ok_old_after is False
-        assert reason_after == "KEY_EXPIRED_AFTER_GRACE"
+        assert reason_after == "KEY_RETIRED"
+        assert lifecycle.get_key("key-v1").state == KeyState.RETIRED
+        assert lifecycle.is_key_acceptable("key-v2", now=deadline + 1.0) is True
+
+
+def test_grace_cutoff_persists_across_restart():
+    """B1: Recreate coordinator and lifecycle from disk after grace deadline and assert rejection."""
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        state_file = Path(tmp_dir) / "lifecycle.json"
+        lifecycle = KeyLifecycleManager(initial_epoch=1, state_path=state_file)
+        lifecycle.register_key("k1", "ML-DSA-65", "p1")
+        lifecycle.transition_state("k1", KeyState.ACTIVE)
+
+        coord = RotationCoordinator(Path(tmp_dir), lifecycle, grace_period_seconds=0.05)
+        coord.prepare_rotation("k2", "ML-DSA-65", "p2")
+        commit = coord.commit_rotation("k2", now=1000.0)
+        deadline = commit["grace_until"]
+
+        # Restart from disk
+        restarted = KeyLifecycleManager(state_path=state_file)
+        assert restarted.is_key_acceptable("k1", now=deadline - 0.01) is True
+        assert restarted.is_key_acceptable("k1", now=deadline + 0.01) is False
+        assert restarted.is_key_acceptable("k2", now=deadline + 0.01) is True
 
 
 def test_key_id_cannot_be_reused():

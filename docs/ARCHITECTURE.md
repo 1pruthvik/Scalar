@@ -52,7 +52,7 @@ TrustLedger is designed for high-assurance post-quantum zero-trust data access, 
 
 ## Data Flows & State Durability
 1. **Request Reception:** Client JSON is read from stdin (capped at 1 MiB).
-2. **Lock Acquisition:** Exclusive lock acquired on `state.lock` with a 2-second timeout.
+2. **Lock Acquisition:** Exclusive lock acquired on `state.lock` with a `4.0`-second timeout (`FileLock(store.lock_file, timeout_seconds=4.0)` in `trustledger/core/service.py`).
 3. **Integrity Check:** `state.json` loaded; HMAC-SHA256 verified against derived `k_state`. Mismatch immediately aborts with fail-closed integrity error.
 4. **Authorization & Revocation:** Current identity evaluated against `disabled` and `revoked_tombstones`.
 5. **Audit Event Generation:** Canonical JSON record constructed, hash-chained with `prev_hash`, authenticated with `k_audit`, appended to `audit.log`, and fsynced.

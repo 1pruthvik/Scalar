@@ -71,4 +71,5 @@ class EventAdapter:
             receipt_index=idx,
             order_uncertain=False,
             offset_out_of_range=out_of_range,
+            uncertainty_ms=uncertainty_ms,
         )
