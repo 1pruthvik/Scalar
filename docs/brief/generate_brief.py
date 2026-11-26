@@ -28,22 +28,22 @@ def get_git_commit_hash() -> str:
 
 
 def get_video_url() -> str:
-    """Resolve real public/unlisted video URL from TRACK4_VIDEO_URL or docs/brief/video.json; fail closed if missing."""
+    """Resolve real public/unlisted video URL from TRACK4_VIDEO_URL or demo/VIDEO_URL.txt; fail closed if missing."""
     url = os.environ.get("TRACK4_VIDEO_URL", "").strip()
     if not url:
-        cfg = Path(__file__).resolve().parent / "video.json"
-        if cfg.exists():
-            data = json.loads(cfg.read_text(encoding="utf-8"))
-            url = str(data.get("video_url", "")).strip()
+        repo_root = Path(__file__).resolve().parent.parent.parent
+        txt_file = repo_root / "demo" / "VIDEO_URL.txt"
+        if txt_file.exists():
+            url = txt_file.read_text(encoding="utf-8").strip()
 
     if not url:
         raise RuntimeError(
-            "Missing TRACK4_VIDEO_URL (or docs/brief/video.json). "
+            "record video first: Missing TRACK4_VIDEO_URL or demo/VIDEO_URL.txt. "
             "Supply a real public/unlisted 5-minute demo video URL; placeholders are prohibited."
         )
     parsed = urlparse(url)
     if parsed.scheme not in ("http", "https") or not parsed.netloc:
-        raise RuntimeError(f"Invalid TRACK4_VIDEO_URL: {url!r}")
+        raise RuntimeError(f"Invalid video URL: {url!r}")
     return url
 
 

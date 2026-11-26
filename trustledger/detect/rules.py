@@ -5,6 +5,8 @@ from trustledger.detect.adapters.approvals_adapter import ApprovalRecord
 from trustledger.detect.clock import parse_iso_to_epoch_ms
 from trustledger.detect.models import Alert, AlertSeverity, NormalizedEvent
 
+LATERAL_MIN_EDGES = 3
+
 
 def compute_median(values: List[float]) -> float:
     if not values:
@@ -37,6 +39,7 @@ class RuleEvaluator:
         self.revoked_subjects: Dict[str, Tuple[str, float]] = {}  # subject -> (role, effective_ms)
         self.actor_event_counts: Dict[str, int] = {}
         self._stat_alerted_actors: Set[str] = set()
+        self._emitted_lateral_flows: Set[str] = set()
 
         self.known_targets: Set[str] = {"identity", "catalog", "reports"}
         for appr in approvals.values():
@@ -100,7 +103,7 @@ class RuleEvaluator:
                         "event_time": event.event_time_utc,
                         "order_uncertain": event.order_uncertain,
                     },
-                    time_to_alert_ms=0.0,
+                    time_to_alert_ms=None,
                 )
 
             appr = self.approvals[appr_id]
@@ -115,7 +118,7 @@ class RuleEvaluator:
                     explanation=f"Self-grant detected: approver {appr.approved_by} equals subject {appr.subject}.",
                     baseline_values_compared={"approved_by": appr.approved_by, "subject": appr.subject},
                     timestamps_with_uncertainty={"event_time": event.event_time_utc},
-                    time_to_alert_ms=0.0,
+                    time_to_alert_ms=None,
                 )
 
             if appr.subject != event.actor or (appr.role and event.role_after and appr.role != event.role_after):
@@ -134,7 +137,7 @@ class RuleEvaluator:
                     ),
                     baseline_values_compared={"approval_subject": appr.subject, "approval_role": appr.role},
                     timestamps_with_uncertainty={"event_time": event.event_time_utc},
-                    time_to_alert_ms=0.0,
+                    time_to_alert_ms=None,
                 )
 
             ev_time_ms = event.corrected_time_epoch_ms
@@ -151,7 +154,7 @@ class RuleEvaluator:
                         explanation=f"Role change occurred at {event.event_time_utc} before approval {appr_id} valid_from {appr.valid_from_utc}.",
                         baseline_values_compared={"valid_from_utc": appr.valid_from_utc},
                         timestamps_with_uncertainty={"event_time": event.event_time_utc},
-                        time_to_alert_ms=0.0,
+                        time_to_alert_ms=None,
                     )
 
             if appr.valid_until_utc:
@@ -167,7 +170,7 @@ class RuleEvaluator:
                         explanation=f"Role change occurred at {event.event_time_utc} after approval {appr_id} expired at {appr.valid_until_utc}.",
                         baseline_values_compared={"valid_until_utc": appr.valid_until_utc},
                         timestamps_with_uncertainty={"event_time": event.event_time_utc},
-                        time_to_alert_ms=0.0,
+                        time_to_alert_ms=None,
                     )
 
         # R-CRED-1: Allowed access after role revocation effective time
@@ -184,7 +187,7 @@ class RuleEvaluator:
                     explanation=f"Allowed access observed for {event.actor} with revoked role {rev_role} after effective time.",
                     baseline_values_compared={"revoked_role": rev_role, "effective_ms": eff_ms},
                     timestamps_with_uncertainty={"event_time": event.event_time_utc},
-                    time_to_alert_ms=0.0,
+                    time_to_alert_ms=None,
                 )
 
         # R-PRIV-5: Privileged access shortly after an unapproved role change
@@ -207,7 +210,7 @@ class RuleEvaluator:
                         "unapproved_event_time": unappr_ev.event_time_utc,
                         "read_event_time": event.event_time_utc,
                     },
-                    time_to_alert_ms=0.0,
+                    time_to_alert_ms=None,
                 )
 
         return None
@@ -223,7 +226,8 @@ class RuleEvaluator:
         if event.outcome == "deny":
             seq = self.denied_unexpected_edges.setdefault(key, [])
             seq.append(event)
-            if len(seq) >= 3:
+            if len(seq) == LATERAL_MIN_EDGES and key not in self._emitted_lateral_flows:
+                self._emitted_lateral_flows.add(key)
                 ev_ids = [e.event_id for e in seq]
                 services = list(dict.fromkeys([s for e in seq for s in (e.source_service, e.target_service)]))
                 return Alert(
@@ -237,9 +241,8 @@ class RuleEvaluator:
                         f"Candidate lateral movement sequence: {len(seq)} unexpected denied service edges in flow "
                         f"{event.correlation_id or event.session_id}. Does not indicate successful compromise."
                     ),
-                    baseline_values_compared={"observed_edge_count": len(seq), "threshold": 3},
+                    baseline_values_compared={"observed_edge_count": len(seq), "threshold": LATERAL_MIN_EDGES},
                     timestamps_with_uncertainty={"latest_event_time": event.event_time_utc},
-                    time_to_alert_ms=0.0,
                     candidate_sequence=True,
                 )
 
@@ -261,7 +264,7 @@ class RuleEvaluator:
                 ),
                 baseline_values_compared={"edge": f"{event.source_service}->{event.target_service}", "in_baseline": False},
                 timestamps_with_uncertainty={"event_time": event.event_time_utc},
-                time_to_alert_ms=0.0,
+                time_to_alert_ms=None,
                 candidate_sequence=len(seq_allow) >= 2,
             )
 
@@ -300,6 +303,6 @@ class RuleEvaluator:
                     "observed": count,
                 },
                 timestamps_with_uncertainty={"event_time": event.event_time_utc},
-                time_to_alert_ms=0.0,
+                time_to_alert_ms=None,
             )
         return None

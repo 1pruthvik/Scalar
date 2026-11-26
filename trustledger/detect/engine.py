@@ -56,7 +56,11 @@ class DetectionPipeline:
 
             elapsed_ms = max(0.001, round((time.perf_counter() - t_start) * 1000.0, 4))
             for alert in candidates:
-                updated = alert._replace(time_to_alert_ms=elapsed_ms)
+                ts_meta = dict(alert.timestamps_with_uncertainty)
+                ts_meta["uncertainty_ms"] = event.uncertainty_ms
+                if event.offset_out_of_range:
+                    ts_meta["source_offset_out_of_range"] = True
+                updated = alert._replace(time_to_alert_ms=elapsed_ms, timestamps_with_uncertainty=ts_meta)
                 if active_response and updated.severity == AlertSeverity.HIGH:
                     self.quarantine_identity(updated.identity)
                     updated = updated._replace(quarantined=True)

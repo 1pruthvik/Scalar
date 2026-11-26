@@ -9,7 +9,7 @@ from docs.brief.generate_brief import generate_pdf
 
 def test_brief_fails_closed_without_video_url(monkeypatch, tmp_path: Path) -> None:
     monkeypatch.delenv("TRACK4_VIDEO_URL", raising=False)
-    with pytest.raises(RuntimeError, match="Missing TRACK4_VIDEO_URL"):
+    with pytest.raises(RuntimeError, match="record video first"):
         generate_pdf(tmp_path / "brief.pdf")
 
 

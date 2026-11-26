@@ -70,7 +70,9 @@ Measured locally on **Windows AMD64 (8 CPUs, Python 3.13.14)** via `python -m be
 - `TRACK4_STATE_DIR`: Writable state directory (`state.json`, `audit.log`, `state.lock`).
 - `TRACK4_KEY_DIR`: Isolated directory for derived HMAC keys (`*.keys.blob`); must be separate from `TRACK4_STATE_DIR`.
 - `TRACK4_TOOLKIT`: Optional override path to external Track-4-Toolkit (defaults to vendored `fixtures/practice/`).
-- `TRACK4_VIDEO_URL`: Required public/unlisted 5-minute demo video URL when generating `docs/brief/TrustLedger_Brief.pdf`.
+- `TRACK4_VIDEO_URL`: Required public/unlisted 5-minute demo video URL (or `demo/VIDEO_URL.txt`) when generating `docs/brief/TrustLedger_Brief.pdf`.
+- `DEFAULT_MAX_CLOCK_OFFSET_MS = 300000.0` (±300s) and `DEFAULT_MAX_DISORDER_WINDOW_MS = 600000.0` (10 min) in `trustledger/detect/clock.py`.
+- `DEFAULT_GRACE_PERIOD_SECONDS = 300.0` (5 min) in `trustledger/keys/rotation.py`; expired grace keys transition to `RETIRED` and fail with `KEY_RETIRED` / `KEY_EXPIRED_AFTER_GRACE`.
 - `TRUSTLEDGER_UI_TOKEN`: Required bearer token enabling authenticated dashboard endpoints (`/api/adapter/admin`, `/api/selftest-attack`, `/api/detect`, `/api/demo/run-step`).
 - `TRUSTLEDGER_ALLOWED_ORIGINS`: Comma-separated CORS origin allowlist (default: same-origin only).
 
