@@ -245,18 +245,25 @@
 
     async function runLiveDemo() {
       const term = document.getElementById("demo-terminal");
-      term.textContent = ">>> Initiating TrustLedger 9-Step Stage 2 Review...\n";
-      for (let s = 1; s <= 4; s++) {
-        term.textContent += `[Step ${s}/4] Executing... `;
+      term.textContent = ">>> Initiating TrustLedger Stage 2 Review...\n";
+      const stepsRes = await fetch("/api/demo/steps");
+      const stepsData = await stepsRes.json();
+      const steps = stepsData.steps || [];
+      for (const item of steps) {
+        term.textContent += `[Step ${item.step}/${steps.length}] ${item.title}... `;
         const res = await fetch("/api/demo/run-step", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ step: s })
+          body: JSON.stringify({ step: item.step })
         });
         const data = await res.json();
-        term.textContent += `PASS (${data.duration_ms.toFixed(2)} ms)\n  -> ${data.title}: ${data.details}\n\n`;
+        if (!res.ok) {
+          term.textContent += `ERROR (${res.status}): ${data.error}\n`;
+          continue;
+        }
+        term.textContent += `PASS (${data.duration_ms.toFixed(2)} ms)\n  -> ${data.details}\n\n`;
       }
-      term.textContent += "=== All Live Verification Stages Completed Successfully ===\n";
+      term.textContent += "=== All Live Verification Stages Completed ===\n";
     }
 
     async function runAttackSimulation() {

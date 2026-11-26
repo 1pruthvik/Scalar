@@ -1,7 +1,7 @@
 """TrustLedger Unified Command-Line Interface."""
 import argparse
 import json
-import subprocess
+import subprocess  # nosec B404 - used only for fixed-argv internal selftest
 import sys
 from pathlib import Path
 
@@ -77,7 +77,7 @@ def cmd_selftest_attack(args: argparse.Namespace) -> int:
 
     # Run adversarial test suite via pytest
     cmd = [sys.executable, "-m", "pytest", "tests/adversarial", "-q"]
-    res = subprocess.run(cmd, capture_output=True, text=True)
+    res = subprocess.run(cmd, capture_output=True, text=True, check=False, timeout=60)  # nosec B603 - fixed argv
 
     if res.returncode == 0:
         for aid, name, defense in attacks:

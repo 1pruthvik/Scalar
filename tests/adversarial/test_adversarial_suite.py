@@ -9,7 +9,7 @@ import pytest
 from trustledger.codec.frame import CodecError, decode_bytes, pack_frame, unpack_frame
 from trustledger.core.service import DispatchError, dispatch
 from trustledger.core.store import IntegrityError, StateStore
-from trustledger.crypto.keys import HybridIdentityKeypair
+from trustledger.crypto.keys import HybridIdentityKeypair, TrustedPeerStore
 from trustledger.crypto.suites import CipherSuite
 from trustledger.protocol.handshake import HandshakeError, HandshakeInitiator, HandshakeResponder
 from trustledger.protocol.ratchet import RatchetError, SymmetricRatchetSession
@@ -64,8 +64,11 @@ def test_attack_4_unknown_key_share():
     """Attack 4: Unknown Key Share (binding identities into transcript and AD)."""
     alice_key = HybridIdentityKeypair.generate()
     server_key = HybridIdentityKeypair.generate()
-    initiator = HandshakeInitiator("alice", "client", alice_key, suite=CipherSuite.SUITE_PQ)
-    responder = HandshakeResponder("srv1", "server", server_key)
+    trust = TrustedPeerStore()
+    trust.register_peer("alice", alice_key, CipherSuite.SUITE_PQ)
+    trust.register_peer("srv1", server_key, CipherSuite.SUITE_PQ)
+    initiator = HandshakeInitiator("alice", "client", alice_key, suite=CipherSuite.SUITE_PQ, trusted_peers=trust)
+    responder = HandshakeResponder("srv1", "server", server_key, trusted_peers=trust)
 
     # Attacker claims client is eve instead of alice
     with pytest.raises(HandshakeError):

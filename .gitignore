@@ -30,3 +30,5 @@ htmlcov/
 *.log
 local-state/
 track4-local-*
+build/
+alerts.json

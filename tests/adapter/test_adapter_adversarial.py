@@ -137,3 +137,73 @@ def test_state_isolation_between_directories():
                 os.environ["TRACK4_STATE_DIR"] = old_env
             else:
                 os.environ.pop("TRACK4_STATE_DIR", None)
+
+
+def test_keys_not_colocated_and_storage_tamper_fails_closed():
+    """H-02: MAC keys live in TRACK4_KEY_DIR, not TRACK4_STATE_DIR; tampering state or audit fails closed."""
+    import json
+    import pytest
+    from trustledger.core.store import IntegrityError
+
+    with tempfile.TemporaryDirectory() as state_dir, tempfile.TemporaryDirectory() as key_dir:
+        old_state = os.environ.get("TRACK4_STATE_DIR")
+        old_key = os.environ.get("TRACK4_KEY_DIR")
+        os.environ["TRACK4_STATE_DIR"] = state_dir
+        os.environ["TRACK4_KEY_DIR"] = key_dir
+        try:
+            dispatch({
+                "op": "setup",
+                "owners": {"res1": "alice"},
+                "contents": {"res1": "original"},
+                "disabled": [],
+                "key_material": secrets.token_hex(16),
+            })
+
+            # Verify no keys.blob or key hex exists in state_dir
+            assert not (Path(state_dir) / "keys.blob").exists()
+            assert any(p.name.endswith(".keys.blob") for p in Path(key_dir).iterdir())
+
+            # Tamper state.json without access to key_dir
+            state_path = Path(state_dir) / "state.json"
+            s = json.loads(state_path.read_text(encoding="utf-8"))
+            s["contents"]["res1"] = "tampered"
+            state_path.write_text(json.dumps(s), encoding="utf-8")
+
+            with pytest.raises(IntegrityError):
+                dispatch({"op": "read", "actor": "alice", "asset": "res1", "request_id": "r-tamper"})
+        finally:
+            if old_state is not None:
+                os.environ["TRACK4_STATE_DIR"] = old_state
+            else:
+                os.environ.pop("TRACK4_STATE_DIR", None)
+            if old_key is not None:
+                os.environ["TRACK4_KEY_DIR"] = old_key
+            else:
+                os.environ.pop("TRACK4_KEY_DIR", None)
+
+
+def test_adapter_malformed_inputs_emit_json_error():
+    """M-05: track4_service.py emits one JSON error object on stdout for malformed/non-object/oversize inputs."""
+    import json
+
+    repo_root = Path(__file__).resolve().parent.parent.parent
+    entry = repo_root / "track4_service.py"
+
+    for bad_stdin, expected_err in [
+        ("{bad json", "invalid_json"),
+        ("[]", "invalid_request_type"),
+        ('"string"', "invalid_request_type"),
+        ("null", "invalid_request_type"),
+        ("123", "invalid_request_type"),
+        (json.dumps({"op": "read", "actor": "A" * 70000, "asset": "a", "request_id": "r"}), "invalid_request"),
+    ]:
+        res = subprocess.run(
+            [sys.executable, "-B", str(entry)],
+            input=bad_stdin,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert res.returncode == 0
+        out = json.loads(res.stdout)
+        assert out == {"error": expected_err}

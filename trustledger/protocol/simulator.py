@@ -19,7 +19,7 @@ class NetworkSimulator:
         duplicate_prob: float = 0.05,
         corrupt_prob: float = 0.02,
     ):
-        self.rng = random.Random(seed)
+        self.rng = random.Random(seed)  # nosec B311 - deterministic seeded PRNG for simulation only
         self.loss_rate = loss_rate
         self.reorder_prob = reorder_prob
         self.duplicate_prob = duplicate_prob

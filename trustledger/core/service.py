@@ -91,7 +91,9 @@ def dispatch(request: dict[str, Any]) -> dict[str, Any]:
 
         if op == "audit":
             request_id = _validate_identifier(request.get("request_id"), "request_id")
-            rec = audit_log.find_request(request_id)
+            store.load_state()
+            _, k_audit = store.load_keys()
+            rec = audit_log.find_request(request_id, k_audit=k_audit)
             if rec is None:
                 return {"error": "unknown_request"}
             return {

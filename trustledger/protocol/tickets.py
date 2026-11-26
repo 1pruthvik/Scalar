@@ -1,15 +1,19 @@
-"""Session resumption tickets with single-use guards and proof-of-possession."""
+"""Session resumption tickets with durable single-use guards and proof-of-possession."""
 import datetime
 import hashlib
 import hmac
 import json
+import os
 import secrets
+import sys
+import tempfile
+from pathlib import Path
+from typing import Dict, Optional, Set, Tuple
 
 from cryptography.hazmat.primitives.ciphers.aead import ChaCha20Poly1305
-
 from trustledger.crypto.suites import CipherSuite
 
-TICKET_LIFETIME_SECONDS = 3600  # 1 hour
+TICKET_LIFETIME_SECONDS = int(os.environ.get("TRUSTLEDGER_TICKET_LIFETIME", "3600"))
 
 
 class TicketError(ValueError):
@@ -17,17 +21,78 @@ class TicketError(ValueError):
 
 
 class TicketManager:
-    """Issues and validates AEAD-sealed session resumption tickets."""
+    """Issues and validates AEAD-sealed session resumption tickets with durable single-use persistence."""
 
-    def __init__(self, server_ticket_key: bytes | None = None):
+    def __init__(
+        self,
+        server_ticket_key: Optional[bytes] = None,
+        store_path: Optional[Path] = None,
+    ):
         self.ticket_key = server_ticket_key or secrets.token_bytes(32)
         self._aead = ChaCha20Poly1305(self.ticket_key)
-        self._used_ticket_ids: set[str] = set()
-        self._revoked_identities: set[str] = set()
+        if store_path is not None:
+            self.store_path = Path(store_path)
+        else:
+            env_store = os.environ.get("TRUSTLEDGER_TICKET_STORE")
+            if env_store:
+                self.store_path = Path(env_store)
+            else:
+                self.store_path = (
+                    Path(tempfile.gettempdir())
+                    / f"trustledger-tickets-{os.getpid()}"
+                    / f"tickets-{secrets.token_hex(6)}.json"
+                )
+        self.store_path.parent.mkdir(parents=True, exist_ok=True)
+        self._used_tickets: Dict[str, str] = {}
+        self._revoked_identities: Set[str] = set()
+        self._load_store()
+
+    def _load_store(self) -> None:
+        if not self.store_path.exists():
+            return
+        data = json.loads(self.store_path.read_text(encoding="utf-8"))
+        now = datetime.datetime.now(datetime.timezone.utc)
+        raw_used = data.get("used_tickets", {})
+        self._used_tickets = {}
+        for tid, exp_iso in raw_used.items():
+            try:
+                if datetime.datetime.fromisoformat(exp_iso) > now:
+                    self._used_tickets[tid] = exp_iso
+            except ValueError:
+                continue
+        self._revoked_identities = set(data.get("revoked_identities", []))
+
+    def _persist_store(self) -> None:
+        now = datetime.datetime.now(datetime.timezone.utc)
+        pruned = {
+            tid: exp
+            for tid, exp in self._used_tickets.items()
+            if datetime.datetime.fromisoformat(exp) > now
+        }
+        self._used_tickets = pruned
+        payload = json.dumps(
+            {
+                "used_tickets": self._used_tickets,
+                "revoked_identities": sorted(self._revoked_identities),
+            },
+            sort_keys=True,
+        ).encode("utf-8")
+
+        tmp_path = self.store_path.with_name(f"{self.store_path.name}.tmp.{secrets.token_hex(6)}")
+        flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC
+        fd = os.open(str(tmp_path), flags, 0o600) if sys.platform != "win32" else os.open(str(tmp_path), flags)
+        try:
+            os.write(fd, payload)
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        os.replace(tmp_path, self.store_path)
 
     def revoke_identity(self, identity: str) -> None:
-        """Revoke all tickets for a given identity."""
+        """Revoke all tickets for a given identity and persist."""
+        self._load_store()
         self._revoked_identities.add(identity)
+        self._persist_store()
 
     def issue_ticket(
         self,
@@ -35,11 +100,11 @@ class TicketManager:
         peer_fingerprint: str,
         suite: CipherSuite,
         epoch: int,
-    ) -> tuple[bytes, bytes]:
+    ) -> Tuple[bytes, bytes]:
         """Issue an AEAD-sealed ticket and return (ticket_bytes, ticket_secret)."""
         ticket_id = secrets.token_hex(16)
         ticket_secret = secrets.token_bytes(32)
-        now = datetime.datetime.now(datetime.UTC)
+        now = datetime.datetime.now(datetime.timezone.utc)
         expiry = now + datetime.timedelta(seconds=TICKET_LIFETIME_SECONDS)
 
         payload = json.dumps({
@@ -63,8 +128,10 @@ class TicketManager:
         claimed_peer_id: str,
         client_nonce: bytes,
         proof_of_possession: str,
-    ) -> tuple[bytes, CipherSuite, int]:
-        """Validate ticket, check revocation & expiry, verify proof, return (resumed_key, suite, epoch)."""
+    ) -> Tuple[bytes, CipherSuite, int]:
+        """Validate ticket, check durable revocation/replay & expiry, verify proof, return (resumed_key, suite, epoch)."""
+        self._load_store()
+
         if len(ticket_blob) < 12:
             raise TicketError("Ticket blob too short")
         nonce = ticket_blob[:12]
@@ -83,31 +150,25 @@ class TicketManager:
         ticket_secret = bytes.fromhex(info["ticket_secret_hex"])
         expires_at = datetime.datetime.fromisoformat(info["expires_at"])
 
-        # Check single-use
-        if ticket_id in self._used_ticket_ids:
+        if ticket_id in self._used_tickets:
             raise TicketError("Ticket already used (replay rejected)")
 
-        # Check identity revocation
         if peer_id in self._revoked_identities or claimed_peer_id in self._revoked_identities:
             raise TicketError(f"Identity {peer_id} has been revoked")
 
-        # Check identity match
         if peer_id != claimed_peer_id:
             raise TicketError(f"Ticket peer {peer_id} does not match claimed {claimed_peer_id}")
 
-        # Check expiration
-        now = datetime.datetime.now(datetime.UTC)
+        now = datetime.datetime.now(datetime.timezone.utc)
         if now > expires_at:
             raise TicketError("Ticket has expired")
 
-        # Verify proof of possession: HMAC(ticket_secret, client_nonce)
         expected_proof = hmac.new(ticket_secret, client_nonce, hashlib.sha256).hexdigest().lower()
         if not hmac.compare_digest(proof_of_possession.lower(), expected_proof):
             raise TicketError("Proof of possession verification failed")
 
-        # Mark ticket as used
-        self._used_ticket_ids.add(ticket_id)
+        self._used_tickets[ticket_id] = info["expires_at"]
+        self._persist_store()
 
-        # Derive fresh resumed session key
         resumed_key = hmac.new(ticket_secret, client_nonce + b":resumed", hashlib.sha256).digest()
         return resumed_key, suite, epoch

@@ -1,8 +1,8 @@
-"""Two-way authenticated post-quantum and hybrid key exchange handshake."""
+"""Two-way authenticated post-quantum and hybrid key exchange handshake with mandatory peer key pinning."""
 import hashlib
 import secrets
 import struct
-from typing import NamedTuple
+from typing import NamedTuple, Optional, Tuple
 
 import pqcrypto.kem.ml_kem_768 as ml_kem
 import pqcrypto.sign.ml_dsa_65 as ml_dsa
@@ -14,7 +14,7 @@ from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 from trustledger.crypto.keys import (
     EphemeralKEMKeypair,
     HybridIdentityKeypair,
-    compute_fingerprint,
+    TrustedPeerStore,
 )
 from trustledger.crypto.suites import CipherSuite
 
@@ -22,7 +22,7 @@ PROTOCOL_VERSION = 1
 
 
 class HandshakeError(ValueError):
-    """Raised on handshake authentication, validation, or downgrade failure."""
+    """Raised on handshake authentication, trust-anchor, or downgrade failure."""
 
 
 class SessionKeys(NamedTuple):
@@ -43,11 +43,13 @@ class HandshakeInitiator:
         role: str,
         identity_key: HybridIdentityKeypair,
         suite: CipherSuite = CipherSuite.SUITE_HYBRID,
+        trusted_peers: Optional[TrustedPeerStore] = None,
     ):
         self.identity = identity
         self.role = role
         self.identity_key = identity_key
         self.suite = suite
+        self.trusted_peers = trusted_peers
         self.client_nonce = secrets.token_bytes(32)
         self.ephemeral_key = EphemeralKEMKeypair.generate(suite)
         self.transcript = hashlib.sha256()
@@ -73,13 +75,23 @@ class HandshakeInitiator:
         server_id: str,
         server_role: str,
         server_identity_dsa_pk: bytes,
-        server_identity_ed_pk: bytes | None,
+        server_identity_ed_pk: Optional[bytes],
         server_nonce: bytes,
         kem_ciphertext: bytes,
-        server_x25519_pk: bytes | None,
+        server_x25519_pk: Optional[bytes],
         server_signature: bytes,
-    ) -> tuple[bytes, SessionKeys]:
-        """Process server response, verify server signature, and produce client auth signature."""
+    ) -> Tuple[bytes, SessionKeys]:
+        """Verify pinned server key, verify signature, and produce client auth signature."""
+        if self.trusted_peers is None:
+            raise HandshakeError("TrustedPeerStore not configured; failing closed")
+
+        try:
+            server_fp = self.trusted_peers.verify_peer_key(
+                server_id, self.suite, server_identity_dsa_pk, server_identity_ed_pk
+            )
+        except ValueError as err:
+            raise HandshakeError(str(err)) from err
+
         parts = [
             server_id.encode("utf-8"),
             server_role.encode("utf-8"),
@@ -90,10 +102,8 @@ class HandshakeInitiator:
             parts.append(server_x25519_pk)
         self.transcript.update(b"".join(parts))
 
-        # Decapsulate ML-KEM-768
         kem_secret = ml_kem.decrypt(self.ephemeral_key.kem_sk, kem_ciphertext)
 
-        # X25519 DH if hybrid
         shared_secrets = [kem_secret]
         if self.suite == CipherSuite.SUITE_HYBRID:
             if not server_x25519_pk or not self.ephemeral_key.x25519_sk:
@@ -105,7 +115,6 @@ class HandshakeInitiator:
         ikm = b"".join(shared_secrets)
         transcript_hash = self.transcript.digest()
 
-        # Verify Server Signature over transcript hash
         if not ml_dsa.verify(server_identity_dsa_pk, transcript_hash, server_signature[:3309]):
             raise HandshakeError("Server ML-DSA-65 signature verification failed")
         if self.suite == CipherSuite.SUITE_HYBRID:
@@ -117,16 +126,12 @@ class HandshakeInitiator:
             except Exception as err:
                 raise HandshakeError("Server Ed25519 signature verification failed") from err
 
-        # Generate Client Auth Signature
         client_dsa_sig = ml_dsa.sign(self.identity_key.dsa_sk, transcript_hash)
         client_sig = client_dsa_sig
         if self.suite == CipherSuite.SUITE_HYBRID:
             client_ed_sig = self.identity_key.ed_sk.sign(transcript_hash)
             client_sig = client_dsa_sig + client_ed_sig
 
-        server_fp = compute_fingerprint(
-            server_identity_dsa_pk + (server_identity_ed_pk if self.suite == CipherSuite.SUITE_HYBRID and server_identity_ed_pk else b"")
-        )
         client_fp = self.identity_key.fingerprint_for_suite(self.suite)
 
         info = (
@@ -170,10 +175,12 @@ class HandshakeResponder:
         identity: str,
         role: str,
         identity_key: HybridIdentityKeypair,
+        trusted_peers: Optional[TrustedPeerStore] = None,
     ):
         self.identity = identity
         self.role = role
         self.identity_key = identity_key
+        self.trusted_peers = trusted_peers
         self.server_nonce = secrets.token_bytes(32)
         self.transcript = hashlib.sha256()
 
@@ -184,8 +191,8 @@ class HandshakeResponder:
         suite: CipherSuite,
         client_nonce: bytes,
         client_kem_pk: bytes,
-        client_x25519_pk: bytes | None,
-    ) -> tuple[bytes, bytes, bytes | None, bytes, bytes]:
+        client_x25519_pk: Optional[bytes],
+    ) -> Tuple[bytes, bytes, Optional[bytes], bytes, bytes]:
         """Process ClientHello, encapsulate KEM, sign transcript, and return server hello fields."""
         if suite not in (CipherSuite.SUITE_PQ, CipherSuite.SUITE_HYBRID):
             raise HandshakeError(f"Unsupported or downgraded cipher suite: {suite}")
@@ -206,10 +213,8 @@ class HandshakeResponder:
             parts.append(client_x25519_pk)
         self.transcript.update(b"".join(parts))
 
-        # Encapsulate ML-KEM-768
         kem_ciphertext, kem_secret = ml_kem.encrypt(client_kem_pk)
 
-        # X25519 if hybrid
         shared_secrets = [kem_secret]
         server_x_pk_bytes = None
         if suite == CipherSuite.SUITE_HYBRID:
@@ -238,7 +243,6 @@ class HandshakeResponder:
 
         transcript_hash = self.transcript.digest()
 
-        # Generate Server Signature
         dsa_sig = ml_dsa.sign(self.identity_key.dsa_sk, transcript_hash)
         server_sig = dsa_sig
         if suite == CipherSuite.SUITE_HYBRID:
@@ -256,10 +260,20 @@ class HandshakeResponder:
     def complete_handshake(
         self,
         client_identity_dsa_pk: bytes,
-        client_identity_ed_pk: bytes | None,
+        client_identity_ed_pk: Optional[bytes],
         client_signature: bytes,
     ) -> SessionKeys:
-        """Verify client authentication signature and derive final session keys."""
+        """Verify pinned client key, verify client auth signature, and derive final session keys."""
+        if self.trusted_peers is None:
+            raise HandshakeError("TrustedPeerStore not configured; failing closed")
+
+        try:
+            client_fp = self.trusted_peers.verify_peer_key(
+                self.client_id, self.suite, client_identity_dsa_pk, client_identity_ed_pk
+            )
+        except ValueError as err:
+            raise HandshakeError(str(err)) from err
+
         transcript_hash = self.transcript.digest()
 
         if not ml_dsa.verify(client_identity_dsa_pk, transcript_hash, client_signature[:3309]):
@@ -273,9 +287,6 @@ class HandshakeResponder:
             except Exception as err:
                 raise HandshakeError("Client Ed25519 signature verification failed") from err
 
-        client_fp = compute_fingerprint(
-            client_identity_dsa_pk + (client_identity_ed_pk if self.suite == CipherSuite.SUITE_HYBRID and client_identity_ed_pk else b"")
-        )
         server_fp = self.identity_key.fingerprint_for_suite(self.suite)
 
         info = (
@@ -294,8 +305,8 @@ class HandshakeResponder:
             info=info,
         )
         key_material = hkdf.derive(self.ikm)
-        recv_key = key_material[:32]  # Server recv is client send
-        send_key = key_material[32:]  # Server send is client recv
+        recv_key = key_material[:32]
+        send_key = key_material[32:]
         session_id = hashlib.sha256(transcript_hash + self.client_nonce + self.server_nonce).hexdigest()[:32]
 
         del self.ikm

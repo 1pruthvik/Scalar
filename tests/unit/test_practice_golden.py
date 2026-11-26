@@ -9,18 +9,15 @@ Asserts exact alignment with public labels:
 - Offset event (evt-015) -> corrected time equals labeled time
 - Receipt inversion (evt-013 vs evt-014) -> flagged as ordering uncertainty, not replay
 """
-import csv
-from pathlib import Path
-
 from trustledger.detect.adapters.csv_adapter import EventAdapter
 from trustledger.detect.engine import DetectionPipeline
+from trustledger.fixtures import get_practice_dir
 
 
 def test_practice_golden_dataset():
-    toolkit_dir = Path(__file__).resolve().parent.parent.parent.parent / "Track-4-Toolkit"
-    events_csv = toolkit_dir / "practice" / "events.csv"
-    labels_csv = toolkit_dir / "practice" / "labels.csv"
-    approvals_json = toolkit_dir / "practice" / "approvals.json"
+    practice_dir = get_practice_dir()
+    events_csv = practice_dir / "events.csv"
+    approvals_json = practice_dir / "approvals.json"
 
     assert events_csv.exists(), f"events.csv not found at {events_csv}"
 

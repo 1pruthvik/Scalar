@@ -56,6 +56,9 @@ def task_audit() -> int:
 
 
 def task_brief() -> int:
+    if not os.environ.get("TRACK4_VIDEO_URL") and not Path("docs/brief/video.json").exists():
+        print("Skipping PDF generation: TRACK4_VIDEO_URL is not set (fail-closed; no placeholder URL).")
+        return 0
     return run_cmd([sys.executable, "docs/brief/generate_brief.py"])
 
 

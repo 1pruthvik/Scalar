@@ -32,7 +32,7 @@ class GossipCluster:
         first_node.apply_revocation(actor, ver)
 
         # Anti-entropy gossip rounds until all nodes converge
-        rng = random.Random(ver)
+        rng = random.Random(ver)  # nosec B311 - deterministic seeded PRNG for simulation only
         unconverged = set(self.nodes.keys()) - {first_node.node_id}
 
         round_count = 0

@@ -88,3 +88,25 @@ def test_replay_protection():
     # Replay same message_id
     with pytest.raises(RatchetError, match="Replay detected"):
         bob.decrypt_message(ct, 0, "m-dup", "alice", "bob", "fp-bob", 1, total_length=5)
+
+
+def test_out_of_order_delivery_within_window():
+    """M-02: Messages delivered in order 0, 2, 1 all authenticate without corrupting chain."""
+    alice_to_bob = b"A" * 32
+    bob_to_alice = b"B" * 32
+
+    alice = SymmetricRatchetSession("s1", CipherSuite.SUITE_PQ, "alice", "bob", "fp-bob", alice_to_bob, bob_to_alice)
+    bob = SymmetricRatchetSession("s1", CipherSuite.SUITE_PQ, "bob", "alice", "fp-alice", bob_to_alice, alice_to_bob)
+
+    ct0 = alice.encrypt_message(b"msg-0", message_id="id-0")
+    ct1 = alice.encrypt_message(b"msg-1", message_id="id-1")
+    ct2 = alice.encrypt_message(b"msg-2", message_id="id-2")
+
+    # Deliver 0, then 2, then 1
+    assert bob.decrypt_message(ct0, 0, "id-0", "alice", "bob", "fp-bob", 1, total_length=5) == b"msg-0"
+    assert bob.decrypt_message(ct2, 2, "id-2", "alice", "bob", "fp-bob", 1, total_length=5) == b"msg-2"
+    assert bob.decrypt_message(ct1, 1, "id-1", "alice", "bob", "fp-bob", 1, total_length=5) == b"msg-1"
+
+    # Replaying seq 1 or seq 2 afterwards must still fail
+    with pytest.raises(RatchetError, match="Replay detected"):
+        bob.decrypt_message(ct1, 1, "id-1-dup", "alice", "bob", "fp-bob", 1, total_length=5)

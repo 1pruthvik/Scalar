@@ -10,9 +10,7 @@ from pathlib import Path
 from types import TracebackType
 from typing import Optional, Type
 
-_IS_WINDOWS = sys.platform == "win32"
-
-if _IS_WINDOWS:
+if sys.platform == "win32":
     import msvcrt
 else:
     import fcntl
@@ -20,7 +18,6 @@ else:
 
 class LockTimeoutError(TimeoutError):
     """Raised when lock acquisition exceeds the configured timeout."""
-    pass
 
 
 class FileLock:
@@ -33,7 +30,6 @@ class FileLock:
 
     def acquire(self) -> None:
         self.lock_path.parent.mkdir(parents=True, exist_ok=True)
-        # Open in read-write / append mode without truncating
         fd = os.open(str(self.lock_path), os.O_RDWR | os.O_CREAT, 0o600)
         self._fd = fd
         start = time.monotonic()
@@ -41,14 +37,13 @@ class FileLock:
 
         while True:
             try:
-                if _IS_WINDOWS:
-                    # Windows msvcrt locking: lock first byte non-blocking
+                if sys.platform == "win32":
                     os.lseek(fd, 0, os.SEEK_SET)
                     msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
                 else:
-                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)  # type: ignore[attr-defined]
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 return
-            except (OSError, IOError):
+            except OSError:
                 if time.monotonic() >= deadline:
                     os.close(fd)
                     self._fd = None
@@ -60,12 +55,12 @@ class FileLock:
     def release(self) -> None:
         if self._fd is not None:
             try:
-                if _IS_WINDOWS:
+                if sys.platform == "win32":
                     os.lseek(self._fd, 0, os.SEEK_SET)
                     msvcrt.locking(self._fd, msvcrt.LK_UNLCK, 1)
                 else:
-                    fcntl.flock(self._fd, fcntl.LOCK_UN)  # type: ignore[attr-defined]
-            except (OSError, IOError):
+                    fcntl.flock(self._fd, fcntl.LOCK_UN)
+            except OSError:
                 pass
             finally:
                 os.close(self._fd)

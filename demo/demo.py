@@ -13,9 +13,10 @@ from trustledger.audit.logger import SignedAuditLogger
 from trustledger.audit.verifier import verify_log
 from trustledger.cluster.crash import CrashPointManager, RecoveryManager
 from trustledger.cluster.gossip import GossipCluster
-from trustledger.crypto.keys import HybridIdentityKeypair
+from trustledger.crypto.keys import HybridIdentityKeypair, TrustedPeerStore
 from trustledger.crypto.suites import CipherSuite
 from trustledger.detect.engine import DetectionPipeline
+from trustledger.fixtures import get_practice_dir
 from trustledger.keys.backup import BackupManager
 from trustledger.keys.lifecycle import KeyLifecycleManager, KeyState
 from trustledger.keys.rotation import RotationCoordinator
@@ -42,8 +43,11 @@ def run_demo() -> None:
 
     # Step 2: E2E PQ Messaging
     print_step(2, "End-to-End Post-Quantum & Hybrid Handshake + Ratchet")
-    init = HandshakeInitiator("alice", "client", alice_key, CipherSuite.SUITE_HYBRID)
-    resp = HandshakeResponder("srv1", "server", srv_key)
+    trust_store = TrustedPeerStore()
+    trust_store.register_peer("alice", alice_key, CipherSuite.SUITE_HYBRID)
+    trust_store.register_peer("srv1", srv_key, CipherSuite.SUITE_HYBRID)
+    init = HandshakeInitiator("alice", "client", alice_key, CipherSuite.SUITE_HYBRID, trusted_peers=trust_store)
+    resp = HandshakeResponder("srv1", "server", srv_key, trusted_peers=trust_store)
 
     s_nonce, kem_ct, s_x, s_sig, _ = resp.process_client_hello_and_reply(
         init.identity, init.role, CipherSuite.SUITE_HYBRID, init.client_nonce, init.ephemeral_key.kem_pk, init.ephemeral_key.x25519_pk
@@ -121,13 +125,15 @@ def run_demo() -> None:
         lf = Path(tmp_dir) / "audit.log"
         logger = SignedAuditLogger(lf, "sig-01", sk, checkpoint_interval=5)
         logger.append_entry("admin", "update", "evil\r\n{\"seq\": 999}\x00", "allow")
+        logger.finalize()
         passed, reason, _ = verify_log(lf, pk)
         print(f"Offline Log Verification: {reason} (CRLF/NUL injections remain inert)")
 
     # Step 8: Behavioral Detection & Active Containment
     print_step(8, "Explainable Detection (NO ML) on Practice Dataset")
-    pipeline = DetectionPipeline(Path("../Track-4-Toolkit/practice/approvals.json"))
-    alerts = pipeline.run_file(Path("../Track-4-Toolkit/practice/events.csv"), active_response=True)
+    practice_dir = get_practice_dir()
+    pipeline = DetectionPipeline(practice_dir / "approvals.json")
+    alerts = pipeline.run_file(practice_dir / "events.csv", active_response=True)
     for a in alerts:
         print(f"Alert [{a.severity.value}] {a.rule_id} on {a.identity}: {a.explanation[:85]}... (Quarantined: {a.quarantined})")
 

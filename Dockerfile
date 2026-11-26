@@ -12,6 +12,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # Copy project files
 COPY pyproject.toml requirements.txt requirements-dev.txt README.md ./
 COPY trustledger/ ./trustledger/
+COPY fixtures/ ./fixtures/
 COPY tests/ ./tests/
 COPY eval/ ./eval/
 COPY bench/ ./bench/
