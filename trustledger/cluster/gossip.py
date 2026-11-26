@@ -12,14 +12,18 @@ class PropagationStats(NamedTuple):
     max_ms: float
     converged_nodes: int
     total_nodes: int
+    mode: str = "simulated, in-process"
 
 
 class GossipCluster:
     """Simulated in-process cluster synchronizing full revocation deltas via anti-entropy gossip."""
 
-    def __init__(self, node_ids: List[str]):
+    def __init__(self, node_ids: List[str], link_delay_ms: float = 0.0, msg_loss_prob: float = 0.0):
         self.nodes: Dict[str, ClusterNode] = {n_id: ClusterNode(n_id) for n_id in node_ids}
         self.global_version = 0
+        self.link_delay_ms = max(0.0, float(link_delay_ms))
+        self.msg_loss_prob = min(0.95, max(0.0, float(msg_loss_prob)))
+        self.mode = "simulated, in-process"
 
     def enroll_device_globally(self, actor: str, device_key_id: str) -> None:
         for node in self.nodes.values():
@@ -37,8 +41,12 @@ class GossipCluster:
             if all(n.revocation_version >= entry.version for n in node_list):
                 break
             round_count += 1
+            if self.link_delay_ms > 0.0:
+                time.sleep(self.link_delay_ms / 1000.0)
             for node in node_list:
                 target = rng.choice(node_list)
+                if self.msg_loss_prob > 0.0 and rng.random() < self.msg_loss_prob:
+                    continue
                 if node.revocation_version > target.revocation_version:
                     target.sync_revocation_delta(node.revocation_log)
                 elif target.revocation_version > node.revocation_version:
@@ -82,4 +90,5 @@ class GossipCluster:
             max_ms=max_lat,
             converged_nodes=converged,
             total_nodes=len(self.nodes),
+            mode=self.mode,
         )

@@ -6,6 +6,7 @@ from typing import Any, Dict
 
 from team_app import dispatch
 from trustledger.core.service import DispatchError
+from trustledger.core.store import IntegrityError
 
 DEFAULT_MAX_INPUT_BYTES = 1024 * 1024  # 1 MiB
 
@@ -53,6 +54,8 @@ def main() -> int:
         encoded = json.dumps(response, allow_nan=False)
     except DispatchError:
         return _emit({"error": "invalid_request"})
+    except IntegrityError:
+        return _emit({"error": "integrity_violation"})
     except Exception:
         # Do not print request data or exception details that could contain secrets.
         print("Request failed; inspect team application locally.", file=sys.stderr)

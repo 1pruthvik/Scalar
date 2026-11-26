@@ -44,22 +44,24 @@ python ../Track-4-Toolkit/validate.py --entry track4_service.py
 
 ## Measured Performance & Evaluation Metrics
 
-Measured locally on **Windows AMD64 (8 CPUs, Python 3.13.14)** via `python -m bench.benchmark` (`build/bench-metrics.json`) and `python -m eval.evaluate` (`build/eval-metrics.json`):
+Measured locally on **Windows AMD64 (8 CPUs, Python 3.13.14)** via `python tasks.py metrics` (`build/bench-metrics.json`, `build/eval-metrics.json`, `build/metrics-summary.md`):
 
 | Metric | Measured Result | Command |
 |---|---|---|
-| **Adapter Process Cold Start (p50)** | **164.62 ms** | `python -m bench.benchmark` |
-| **Adapter Process Cold Start (p95)** | **317.95 ms** | `python -m bench.benchmark` |
-| **PQ Authenticated Handshake Latency** | **2.13 ms** | `python -m bench.benchmark` |
-| **Symmetric Ratchet Throughput** | **32,465.8 msgs/sec** | `python -m bench.benchmark` |
-| **Cluster Revocation Propagation (p50)** | **0.036 ms** (10 nodes) | `python -m bench.benchmark` |
-| **Audit Log Append + Fsync** | **269.5 entries/sec** | `python -m bench.benchmark` |
-| **Audit Log Offline Verification (200 records)** | **123.52 ms** | `python -m bench.benchmark` |
-| **Detector Streaming Throughput (bench)** | **24,043.8 events/sec** | `python -m bench.benchmark` |
-| **Detector Eval Mean Throughput (10 seeds)** | **33,085.48 events/sec** | `python -m eval.evaluate` |
-| **Detector Mean Precision / Recall / F1** | **0.9575 / 1.0 / 0.9781** | `python -m eval.evaluate` |
-| **Detector False Alerts / 1,000 Benign** | **1.8** | `python -m eval.evaluate` |
-| **Detector Median Time to Alert** | **0.0292 ms** | `python -m eval.evaluate` |
+| **Adapter Process Cold Start (p50)** | **193.2 ms** | `python -m bench.benchmark` |
+| **Adapter Process Cold Start (p95)** | **203.19 ms** | `python -m bench.benchmark` |
+| **PQ Authenticated Handshake Latency** | **2.9 ms** | `python -m bench.benchmark` |
+| **Symmetric Ratchet Throughput** | **27,650.7 msgs/sec** | `python -m bench.benchmark` |
+| **Cluster Revocation Propagation (p50)** | **0.036 ms** (10 nodes, simulated in-process) | `python -m bench.benchmark` |
+| **Audit Log Append + Fsync** | **373.9 entries/sec** | `python -m bench.benchmark` |
+| **Audit Log Offline Verification (200 records)** | **70.1 ms** | `python -m bench.benchmark` |
+| **Detector Streaming Throughput (bench)** | **35,395.8 events/sec** | `python -m bench.benchmark` |
+| **Detector Eval Mean Throughput (10 seeds)** | **91,885.31 events/sec** | `python -m eval.evaluate` |
+| **Detector 10-Seed Precision / Recall / F1** | **0.8849 / 0.3333 / 0.4838** | `python -m eval.evaluate` |
+| **Detector `fixtures/practice` (22 events) P / R / F1** | **1.0 / 1.0 / 1.0** (0.0 FAR/1k) | `python -m eval.evaluate` |
+| **Detector Held-Out Families (6/6 suites) P / R / F1** | **1.0 / 1.0 / 1.0** (0.0 FAR/1k) | `python -m eval.evaluate` |
+| **Detector False Alerts / 1,000 Benign (10-seed)** | **1.8** | `python -m eval.evaluate` |
+| **Detector Median Event-Time TTA / Proc Latency** | **100.0 ms / 0.0179 ms** | `python -m eval.evaluate` |
 
 *(Note: Windows Python subprocess spawn overhead accounts for the higher adapter cold-start latency compared to Linux containers.)*
 

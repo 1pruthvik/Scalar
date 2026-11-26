@@ -57,3 +57,15 @@ def test_device_loss_revocation_and_owner_reenrollment():
     for n in cluster.nodes.values():
         assert n.can_access("alice", "alice", device_key_id="alice-dev-2")[0] is True
         assert n.can_access("alice", "alice", device_key_id="alice-dev-1")[0] is False
+
+
+def test_gossip_parameterized_link_delay_and_message_loss():
+    """Part 3.4: Simulated in-process gossip handles configurable link_delay_ms and msg_loss_prob."""
+    cluster = GossipCluster([f"node-{i}" for i in range(6)], link_delay_ms=1.0, msg_loss_prob=0.25)
+    assert cluster.mode == "simulated, in-process"
+    lat_ms = cluster.revoke_globally("lossy-actor")
+    assert lat_ms >= 1.0
+    for n in cluster.nodes.values():
+        allowed, reason = n.can_access("lossy-actor", "lossy-actor")
+        assert allowed is False
+        assert reason == "ACTOR_REVOKED"

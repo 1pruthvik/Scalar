@@ -164,7 +164,7 @@ class TicketManager:
             raise TicketError("Ticket has expired")
 
         expected_proof = hmac.new(ticket_secret, client_nonce, hashlib.sha256).hexdigest().lower()
-        if not hmac.compare_digest(proof_of_possession.lower(), expected_proof):
+        if not hmac.compare_digest(proof_of_possession.lower().encode("utf-8"), expected_proof.encode("utf-8")):
             raise TicketError("Proof of possession verification failed")
 
         self._used_tickets[ticket_id] = info["expires_at"]

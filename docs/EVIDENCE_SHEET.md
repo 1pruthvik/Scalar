@@ -28,21 +28,21 @@ All 12 goals have automated, reproducible demonstrations. Status values: `measur
 - **Setup & Input**: Official Track-4-Toolkit `validate.py` (v1.0.0, commit 8901dfb). Random 16-hex actors, 12-hex assets, 24-hex bodies.
 - **Procedure**: `python ../Track-4-Toolkit/validate.py --entry track4_service.py --timeout 8`
 - **Expected**: Exit code 0, all format, setup, and behavior checks PASS.
-- **Observed**: 22/22 checks PASS, Exit status 0. Cold start p50=183.21 ms / p95=224.31 ms on Windows Python 3.13.14.
+- **Observed**: 22/22 checks PASS, Exit status 0. Cold start p50=193.2 ms / p95=203.19 ms on Windows Python 3.13.14.
 - **Evidence**: [`tests/adapter/test_toolkit_validator.py`](tests/adapter/test_toolkit_validator.py), [`build/bench-metrics.json`](build/bench-metrics.json)
 
-### Record 2: Explainable Detector Metrics (10-Seed Evaluation)
-- **Claim**: Detector evaluates synthetic workloads across 10 seeds with full precision/recall/F1/FAR/latency reporting.
-- **Setup & Input**: Synthetic event generator across 10 random seeds (1,500 benign events, 60 injected attack events per seed).
-- **Procedure**: `python -m eval.evaluate`
-- **Expected**: Measured precision, recall, F1, false alerts per 1,000 benign events, median time to alert, and throughput written to `build/eval-metrics.json`.
-- **Observed**: Precision=1.0, Recall=0.5, F1=0.6667, False alerts/1k=0.0, Median time to alert=1.2 ms, Throughput=39,397.55 events/sec (bench single-run=64,841.4 events/sec).
+### Record 2: Explainable Detector Metrics (10-Seed, Held-Out Families & Practice Evaluation)
+- **Claim**: Detector evaluates synthetic workloads across 10 seeds, 6 held-out scenario families, and `fixtures/practice` with full precision/recall/F1/FAR/TTA reporting.
+- **Setup & Input**: Synthetic event generator across 10 random seeds (1,500 benign events, 60 injected attack events per seed), 6 held-out families, and 22-event `fixtures/practice`.
+- **Procedure**: `python -m eval.evaluate` (or `python tasks.py metrics`)
+- **Expected**: Measured precision, recall, F1, false alerts per 1,000 benign events, event-time TTA, processing latency, and throughput written to `build/eval-metrics.json`.
+- **Observed**: 10-seed Precision=0.8849, Recall=0.3333, F1=0.4838, FAR/1k=1.8, Event TTA=100.0 ms, Proc latency=0.0179 ms, Throughput=91,885.31 events/sec; `fixtures/practice` & 6/6 held-out families P=1.0, R=1.0, F1=1.0, FAR/1k=0.0.
 - **Evidence**: [`eval/evaluate.py`](eval/evaluate.py), [`build/eval-metrics.json`](build/eval-metrics.json)
 
 ### Record 3: Adversarial Red-Team Resilience
-- **Claim**: TrustLedger defends against all 12 primary attack vectors without unhandled exceptions or state corruption.
-- **Setup & Input**: 12 adversarial test cases covering replay, reflection, KCI, UKS, downgrade, ticket reuse, nonce reuse, TOCTOU, state rollback, and parser bombs.
+- **Claim**: TrustLedger defends against all 28 adversarial & red-team regression test cases without unhandled exceptions or state corruption.
+- **Setup & Input**: 28 adversarial, fuzz, and red-team regression test cases covering replay, reflection, KCI, UKS, downgrade, ticket reuse, nonce reuse, TOCTOU, state/head rollback, log injection, forged WAL, and detector evasion.
 - **Procedure**: `python -m trustledger.cli selftest-attack`
-- **Expected**: 12/12 attacks defended and handled with fail-closed rejections.
-- **Observed**: 12/12 PASS. Zero red-team findings.
-- **Evidence**: [`tests/adversarial/test_adversarial_suite.py`](tests/adversarial/test_adversarial_suite.py)
+- **Expected**: 28/28 attacks defended and handled with fail-closed rejections.
+- **Observed**: 28/28 PASS.
+- **Evidence**: [`tests/adversarial/test_adversarial_suite.py`](tests/adversarial/test_adversarial_suite.py), [`tests/adversarial/test_redteam_regressions.py`](tests/adversarial/test_redteam_regressions.py)

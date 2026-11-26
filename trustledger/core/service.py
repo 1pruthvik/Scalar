@@ -2,11 +2,11 @@
 import base64
 import hashlib
 import hmac
-from typing import Any
+from typing import Any, Dict
 
 from trustledger.core.audit import AuditLog
 from trustledger.core.lock import FileLock
-from trustledger.core.store import StateStore
+from trustledger.core.store import IntegrityError, StateStore, ct_equal
 
 MAX_PAYLOAD_SIZE = 1024 * 1024  # 1 MiB
 MAX_IDENTIFIER_SIZE = 64 * 1024  # 64 KiB
@@ -24,7 +24,27 @@ def _validate_identifier(val: Any, name: str) -> str:
     return val
 
 
-def dispatch(request: dict[str, Any]) -> dict[str, Any]:
+def _authorize(
+    state: Dict[str, Any],
+    actor: str,
+    asset: str,
+) -> tuple[str, str]:
+    """Evaluate ownership and revocation using constant-time UTF-8 comparison."""
+    disabled_actors = state.get("disabled", [])
+    revoked_tombstones = state.get("revoked_tombstones", [])
+    owners = state.get("owners", {})
+    contents = state.get("contents", {})
+
+    if any(ct_equal(d, actor) for d in disabled_actors) or any(ct_equal(r, actor) for r in revoked_tombstones):
+        return "deny", "ACTOR_REVOKED_OR_DISABLED"
+    if asset not in owners or asset not in contents:
+        return "deny", "ASSET_NOT_FOUND"
+    if not ct_equal(str(owners[asset]), actor):
+        return "deny", "ACTOR_NOT_OWNER"
+    return "allow", "OWNER_AUTHORIZED"
+
+
+def dispatch(request: Dict[str, Any]) -> Dict[str, Any]:
     """Process incoming JSON request strictly adhering to the adapter contract."""
     if not isinstance(request, dict):
         raise DispatchError("Request must be a dictionary")
@@ -65,11 +85,11 @@ def dispatch(request: dict[str, Any]) -> dict[str, Any]:
 
             disabled_set = set(state.get("disabled", []))
             disabled_set.add(actor)
-            state["disabled"] = sorted(list(disabled_set))
+            state["disabled"] = sorted(disabled_set)
 
             revoked_set = set(state.get("revoked_tombstones", []))
             revoked_set.add(actor)
-            state["revoked_tombstones"] = sorted(list(revoked_set))
+            state["revoked_tombstones"] = sorted(revoked_set)
 
             seq = state.get("last_seq", 0) + 1
             prev_hash = state.get("last_hash", "")
@@ -114,23 +134,24 @@ def dispatch(request: dict[str, Any]) -> dict[str, Any]:
             state = store.load_state()
             _, k_audit = store.load_keys()
 
-            # Authorization decision
-            disabled_actors = set(state.get("disabled", []))
-            revoked_tombstones = set(state.get("revoked_tombstones", []))
-            owners = state.get("owners", {})
-
-            if actor in disabled_actors or actor in revoked_tombstones:
+            # Check request_id reuse against full verified audit log (first record is authoritative)
+            existing = audit_log.find_request(
+                request_id,
+                k_audit=k_audit,
+                expected_last_seq=state.get("last_seq"),
+                expected_last_hash=state.get("last_hash"),
+            )
+            if existing is not None:
                 decision = "deny"
-                reason_code = "ACTOR_REVOKED_OR_DISABLED"
-            elif asset not in owners or asset not in state.get("contents", {}):
-                decision = "deny"
-                reason_code = "ASSET_NOT_FOUND"
-            elif not hmac.compare_digest(owners[asset], actor):
-                decision = "deny"
-                reason_code = "ACTOR_NOT_OWNER"
+                reason_code = "REQUEST_ID_REUSED"
             else:
-                decision = "allow"
-                reason_code = "OWNER_AUTHORIZED"
+                try:
+                    decision, reason_code = _authorize(state, actor, asset)
+                except IntegrityError:
+                    raise
+                except Exception:
+                    decision = "deny"
+                    reason_code = "INTERNAL_AUTH_ERROR"
 
             seq = state.get("last_seq", 0) + 1
             prev_hash = state.get("last_hash", "")
@@ -165,26 +186,95 @@ def dispatch(request: dict[str, Any]) -> dict[str, Any]:
             state = store.load_state()
             _, k_audit = store.load_keys()
 
-            disabled_actors = set(state.get("disabled", []))
-            revoked_tombstones = set(state.get("revoked_tombstones", []))
-            owners = state.get("owners", {})
+            try:
+                decision, reason_code = _authorize(state, actor, asset)
+            except IntegrityError:
+                raise
+            except Exception:
+                decision = "deny"
+                reason_code = "INTERNAL_AUTH_ERROR"
 
-            if actor in disabled_actors or actor in revoked_tombstones:
-                decision = "deny"
-                reason_code = "ACTOR_REVOKED_OR_DISABLED"
-            elif asset not in owners or asset not in state.get("contents", {}):
-                decision = "deny"
-                reason_code = "ASSET_NOT_FOUND"
-            elif not hmac.compare_digest(owners[asset], actor):
-                decision = "deny"
-                reason_code = "ACTOR_NOT_OWNER"
-            else:
-                decision = "allow"
-                reason_code = "OWNER_AUTHORIZED"
-
-            # Always audit the protected_read attempt
             seq = state.get("last_seq", 0) + 1
             prev_hash = state.get("last_hash", "")
+
+            if decision != "allow":
+                new_hash, _ = audit_log.append_event(
+                    seq=seq,
+                    prev_hash=prev_hash,
+                    op="protected_read",
+                    actor=actor,
+                    asset=asset,
+                    request_id=f"prot-{seq}",
+                    decision="deny",
+                    reason_code=reason_code,
+                    k_audit=k_audit,
+                )
+                state["last_seq"] = seq
+                state["last_hash"] = new_hash
+                store.save_state(state)
+                return {"decision": "deny"}
+
+            # Validate public_key, base64, and pqcrypto BEFORE logging an allow disclosure
+            try:
+                pk_bytes = base64.b64decode(pk_b64, validate=True)
+            except Exception as err:
+                new_hash, _ = audit_log.append_event(
+                    seq=seq,
+                    prev_hash=prev_hash,
+                    op="protected_read",
+                    actor=actor,
+                    asset=asset,
+                    request_id=f"prot-{seq}",
+                    decision="deny",
+                    reason_code="ALLOWED_BUT_KEM_FAILED",
+                    k_audit=k_audit,
+                )
+                state["last_seq"] = seq
+                state["last_hash"] = new_hash
+                store.save_state(state)
+                raise DispatchError("Invalid base64 encoding for public_key") from err
+
+            if len(pk_bytes) != 1184:
+                new_hash, _ = audit_log.append_event(
+                    seq=seq,
+                    prev_hash=prev_hash,
+                    op="protected_read",
+                    actor=actor,
+                    asset=asset,
+                    request_id=f"prot-{seq}",
+                    decision="deny",
+                    reason_code="ALLOWED_BUT_KEM_FAILED",
+                    k_audit=k_audit,
+                )
+                state["last_seq"] = seq
+                state["last_hash"] = new_hash
+                store.save_state(state)
+                raise DispatchError(f"Invalid ML-KEM-768 public key size: {len(pk_bytes)} != 1184")
+
+            try:
+                import pqcrypto.kem.ml_kem_768 as ml_kem
+            except ImportError as err:
+                new_hash, _ = audit_log.append_event(
+                    seq=seq,
+                    prev_hash=prev_hash,
+                    op="protected_read",
+                    actor=actor,
+                    asset=asset,
+                    request_id=f"prot-{seq}",
+                    decision="deny",
+                    reason_code="ALLOWED_BUT_KEM_FAILED",
+                    k_audit=k_audit,
+                )
+                state["last_seq"] = seq
+                state["last_hash"] = new_hash
+                store.save_state(state)
+                raise RuntimeError("pqcrypto module is required for protected_read") from err
+
+            ciphertext, shared_secret = ml_kem.encrypt(pk_bytes)
+            stored_body = state["contents"][asset]
+            proof_data = (challenge + stored_body).encode("utf-8", errors="surrogatepass")
+            proof_hex = hmac.new(shared_secret, proof_data, hashlib.sha256).hexdigest().lower()
+
             new_hash, _ = audit_log.append_event(
                 seq=seq,
                 prev_hash=prev_hash,
@@ -192,36 +282,13 @@ def dispatch(request: dict[str, Any]) -> dict[str, Any]:
                 actor=actor,
                 asset=asset,
                 request_id=f"prot-{seq}",
-                decision=decision,
-                reason_code=reason_code,
+                decision="allow",
+                reason_code="OWNER_AUTHORIZED",
                 k_audit=k_audit,
             )
             state["last_seq"] = seq
             state["last_hash"] = new_hash
             store.save_state(state)
-
-            if decision != "allow":
-                return {"decision": "deny"}
-
-            # Lazy import pqcrypto only on authorized protected_read
-            try:
-                import pqcrypto.kem.ml_kem_768 as ml_kem
-            except ImportError:
-                raise RuntimeError("pqcrypto module is required for protected_read")
-
-            try:
-                pk_bytes = base64.b64decode(pk_b64, validate=True)
-            except Exception:
-                raise DispatchError("Invalid base64 encoding for public_key")
-
-            if len(pk_bytes) != 1184:
-                raise DispatchError(f"Invalid ML-KEM-768 public key size: {len(pk_bytes)} != 1184")
-
-            ciphertext, shared_secret = ml_kem.encrypt(pk_bytes)
-
-            stored_body = state["contents"][asset]
-            proof_data = (challenge + stored_body).encode("utf-8")
-            proof_hex = hmac.new(shared_secret, proof_data, hashlib.sha256).hexdigest().lower()
 
             ct_b64 = base64.b64encode(ciphertext).decode("ascii")
             return {

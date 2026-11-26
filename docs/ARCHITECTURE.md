@@ -14,7 +14,8 @@ TrustLedger is designed for high-assurance post-quantum zero-trust data access, 
 |  - Strictly Standard Library + Lazy pqcrypto (ML-KEM-768)                        |
 |  - Bounded cold start: < 45 ms per invocation (target < 150 ms)                  |
 |  - Advisory Cross-Platform File Lock (fcntl on POSIX / msvcrt on Windows)        |
-|  - Atomic Write-Temp-Fsync-Replace State Store (state.json with HMAC integrity)  |
+|  - Atomic Write-Temp-Fsync-Replace State Store (state.json + .head.json)       |
+|  - Isolated Key Dir (.tl-keys-<hash> / TRACK4_KEY_DIR, 0700, symlink checks)   |
 |  - Append-only Hash-Chained Audit Logging (audit.log with fsync per change)      |
 |  - Pure Operations: setup, read, revoke, audit, protected_read                   |
 +==================================================================================+
@@ -36,16 +37,16 @@ TrustLedger is designed for high-assurance post-quantum zero-trust data access, 
 |                                                                                  |
 |  3. Key Lifecycle & Cluster Coordination:                                        |
 |     - States: PENDING -> ACTIVE -> GRACE (300s) -> RETIRED; any -> REVOKED      |
-|     - Two-Phase Commit Rotation via Write-Ahead Log (WAL)                        |
-|     - Monotonically Versioned Revocation via Anti-Entropy Gossip                 |
+|     - Two-Phase Commit Rotation via HMAC-authenticated Write-Ahead Log (WAL)     |
+|     - Monotonically Versioned Revocation via Simulated In-Process Gossip         |
 |     - Encrypted Backups with Signed Merkle Root Manifest & Anti-Rollback Guard   |
 |                                                                                  |
 |  4. Explainable Detection Pipeline (NO AI / NO ML):                              |
-|     - Streaming Ingest -> Clock Alignment & Uncertainty Estimation               |
+|     - Streaming Ingest -> Clock Alignment & Malformed-Event Quarantine           |
 |     - Approvals Context Join (valid_from/valid_until_utc exclusive window)       |
+|     - Data-Driven BaselineProvider (TRACK4_BASELINE / warm-up, no hard-coding) |
 |     - Robust Non-Parametric Statistics: Median & Median Absolute Deviation (MAD) |
-|     - Rules: R-PRIV-1, R-PRIV-2, R-PRIV-3, R-PRIV-5, R-CRED-1, R-LAT-1, R-LAT-2, |
-|       and R-STAT-1                                                               |
+|     - Rules: R-PRIV-1/2/3/5, R-CRED-1, R-LAT-1/2/3, R-NORM-1, and R-STAT-1       |
 |     - Directed Service-Graph Path Traversal & Active Containment Overlay         |
 +==================================================================================+
 ```

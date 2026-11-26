@@ -6,10 +6,17 @@ from typing import Any
 
 import pqcrypto.sign.ml_dsa_65 as ml_dsa
 
-from trustledger.core.store import canonical_json_bytes
+from trustledger.core.audit import AuditLog
+from trustledger.core.store import GENESIS_HASH as CORE_GENESIS_HASH
+from trustledger.core.store import IntegrityError, StateStore, canonical_json_bytes
 from trustledger.keys.backup import compute_merkle_root
 
 GENESIS_HASH = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+_FORBIDDEN_RAW_SEQS = (b"\x00", "\u2028".encode("utf-8"), "\u2029".encode("utf-8"))
+
+
+def _has_forbidden_raw_chars(raw_line: bytes) -> bool:
+    return any(seq in raw_line for seq in _FORBIDDEN_RAW_SEQS)
 
 
 def verify_log(log_path: Path, signer_pk: bytes) -> tuple[bool, str, dict[str, Any] | None]:
@@ -32,6 +39,8 @@ def verify_log(log_path: Path, signer_pk: bytes) -> tuple[bool, str, dict[str, A
     saw_terminal = False
 
     for line_idx, line in enumerate(lines, start=1):
+        if _has_forbidden_raw_chars(line):
+            return False, f"CONTROL_CHAR: Forbidden raw control/separator bytes at line {line_idx}", None
         try:
             entry = json.loads(line.decode("utf-8"))
         except (UnicodeDecodeError, json.JSONDecodeError):
@@ -113,3 +122,34 @@ def verify_log(log_path: Path, signer_pk: bytes) -> tuple[bool, str, dict[str, A
         return False, "TRUNCATED: Missing signed terminal checkpoint at end of log", None
 
     return True, "OK", None
+
+
+def verify_hmac_log(
+    log_path: Path,
+    state_dir: Path,
+    key_dir: Path | None = None,
+) -> tuple[bool, str, dict[str, Any] | None]:
+    """Verify an adapter HMAC-chained audit.log against StateStore and anti-rollback head."""
+    path = Path(log_path)
+    if not path.exists():
+        return False, "TRUNCATED: Log file does not exist", None
+
+    raw_bytes = path.read_bytes()
+    for line_idx, line in enumerate(raw_bytes.splitlines(), start=1):
+        if _has_forbidden_raw_chars(line):
+            return False, f"CONTROL_CHAR: Forbidden raw control/separator bytes at line {line_idx}", None
+
+    try:
+        store = StateStore(state_dir, key_dir=key_dir)
+        state = store.load_state()
+        _, k_audit = store.load_keys()
+        audit = AuditLog(path)
+        expected_seq = int(state.get("last_seq", 0))
+        expected_hash = str(state.get("last_hash", CORE_GENESIS_HASH))
+        audit.verify_chain(k_audit, expected_last_seq=expected_seq, expected_last_hash=expected_hash)
+    except IntegrityError as exc:
+        return False, f"INTEGRITY_ERROR: {exc}", None
+    except Exception as exc:
+        return False, f"VERIFY_ERROR: {exc}", None
+
+    return True, f"OK (hmac, last_seq={expected_seq})", None

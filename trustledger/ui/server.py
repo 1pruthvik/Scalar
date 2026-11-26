@@ -254,7 +254,10 @@ class JudgeDashboardHandler(http.server.SimpleHTTPRequestHandler):
             supplied = auth_header[7:].strip()
         elif token_header:
             supplied = token_header.strip()
-        if not supplied or not hmac.compare_digest(supplied, configured_token):
+        if not supplied or not hmac.compare_digest(
+            supplied.encode("utf-8", errors="surrogatepass"),
+            configured_token.encode("utf-8", errors="surrogatepass"),
+        ):
             return False, 403, "unauthorized"
         return True, 200, ""
 

@@ -165,3 +165,220 @@ class SyntheticLogGenerator:
             labels[eid_u] = "unexpected_allowed_edge"
 
         return events, approvals_doc, labels
+
+    def generate_heldout_families(
+        self,
+    ) -> Dict[str, Tuple[List[Dict[str, Any]], Dict[str, Any], Dict[str, str], List[List[str]]]]:
+        """Generate held-out scenario families not seen in the standard workload."""
+        families: Dict[str, Tuple[List[Dict[str, Any]], Dict[str, Any], Dict[str, str], List[List[str]]]] = {}
+        base_time = datetime.datetime(2026, 4, 1, 12, 0, 0, tzinfo=datetime.timezone.utc)
+
+        def _benign_stream(
+            prefix: str,
+            edges: List[Tuple[str, str]],
+            count: int = 40,
+            t0: datetime.datetime = base_time,
+            skew_range_ms: int = 0,
+        ) -> Tuple[List[Dict[str, Any]], Dict[str, str], datetime.datetime]:
+            evs: List[Dict[str, Any]] = []
+            lbls: Dict[str, str] = {}
+            cur = t0
+            for idx in range(count):
+                cur += datetime.timedelta(milliseconds=200)
+                src, dst = edges[idx % len(edges)]
+                actor = f"{prefix}-user-{idx % 12}"
+                offset = self.rng.randint(-skew_range_ms, skew_range_ms) if skew_range_ms else 0
+                eid = f"{prefix}-b-{idx:04d}"
+                evs.append({
+                    "event_id": eid,
+                    "event_time_utc": (cur + datetime.timedelta(milliseconds=offset)).isoformat(),
+                    "received_time_utc": (cur + datetime.timedelta(milliseconds=20)).isoformat(),
+                    "source_clock_offset_ms": offset,
+                    "actor": actor,
+                    "source_service": src,
+                    "target_service": dst,
+                    "action": "read",
+                    "role_before": "viewer",
+                    "role_after": "viewer",
+                    "outcome": "allow",
+                    "approval_id": "",
+                    "session_id": f"sess-{actor}",
+                    "correlation_id": f"flow-{prefix}-{idx}",
+                })
+                lbls[eid] = "benign"
+            return evs, lbls, cur
+
+        # 1. Renamed privilege actions (elevate / promote)
+        b1, l1, t1 = _benign_stream("ren", [("portal", "identity"), ("portal", "catalog")])
+        for k, verb in enumerate(["elevate", "promote"]):
+            t1 += datetime.timedelta(seconds=5)
+            eid = f"ren-a-{k}"
+            b1.append({
+                "event_id": eid,
+                "event_time_utc": t1.isoformat(),
+                "received_time_utc": t1.isoformat(),
+                "source_clock_offset_ms": 0,
+                "actor": f"ren-mal-{k}",
+                "source_service": "portal",
+                "target_service": "identity",
+                "action": verb,
+                "role_before": "viewer",
+                "role_after": "admin",
+                "outcome": "allow",
+                "approval_id": "",
+                "session_id": f"sess-ren-{k}",
+                "correlation_id": f"flow-ren-a-{k}",
+            })
+            l1[eid] = "malicious_renamed_privilege"
+        families["renamed_actions"] = (b1, {"synthetic": True, "changes": []}, l1, [["portal", "identity"], ["portal", "catalog"]])
+
+        # 2. Different service names (custom topology via baseline)
+        custom_edges = [("edge-gw", "vault-core"), ("vault-core", "ledger-api")]
+        b2, l2, t2 = _benign_stream("topo", custom_edges)
+        for hop, (src, dst) in enumerate([("ledger-api", "secrets-db"), ("secrets-db", "audit-sink"), ("audit-sink", "edge-gw")]):
+            t2 += datetime.timedelta(seconds=2)
+            eid = f"topo-a-{hop}"
+            b2.append({
+                "event_id": eid,
+                "event_time_utc": t2.isoformat(),
+                "received_time_utc": t2.isoformat(),
+                "source_clock_offset_ms": 0,
+                "actor": "topo-mal",
+                "source_service": src,
+                "target_service": dst,
+                "action": "read",
+                "role_before": "viewer",
+                "role_after": "viewer",
+                "outcome": "deny",
+                "approval_id": "",
+                "session_id": "sess-topo-mal",
+                "correlation_id": "flow-topo-mal",
+            })
+            l2[eid] = "malicious_custom_topo_lateral"
+        families["different_service_names"] = (b2, {"synthetic": True, "changes": []}, l2, [list(e) for e in custom_edges])
+
+        # 3. Multi-session lateral movement (3 denied hops across 3 session_ids)
+        b3, l3, t3 = _benign_stream("msess", [("portal", "catalog"), ("portal", "reports")])
+        for hop, (src, dst) in enumerate([("catalog", "billing"), ("billing", "vault"), ("vault", "identity")]):
+            t3 += datetime.timedelta(seconds=30)
+            eid = f"msess-a-{hop}"
+            b3.append({
+                "event_id": eid,
+                "event_time_utc": t3.isoformat(),
+                "received_time_utc": t3.isoformat(),
+                "source_clock_offset_ms": 0,
+                "actor": "msess-mal",
+                "source_service": src,
+                "target_service": dst,
+                "action": "read",
+                "role_before": "viewer",
+                "role_after": "viewer",
+                "outcome": "deny",
+                "approval_id": "",
+                "session_id": f"sess-split-{hop}",
+                "correlation_id": f"flow-split-{hop}",
+            })
+            l3[eid] = "malicious_multi_session_lateral"
+        families["multi_session_lateral"] = (b3, {"synthetic": True, "changes": []}, l3, [["portal", "catalog"], ["portal", "reports"]])
+
+        # 4. Slow-and-low unexpected allowed hops (2 hops 2 minutes apart)
+        b4, l4, t4 = _benign_stream("slow", [("portal", "catalog")])
+        for hop, (src, dst) in enumerate([("catalog", "billing"), ("billing", "archive")]):
+            t4 += datetime.timedelta(minutes=2)
+            eid = f"slow-a-{hop}"
+            b4.append({
+                "event_id": eid,
+                "event_time_utc": t4.isoformat(),
+                "received_time_utc": t4.isoformat(),
+                "source_clock_offset_ms": 0,
+                "actor": "slow-mal",
+                "source_service": src,
+                "target_service": dst,
+                "action": "read",
+                "role_before": "viewer",
+                "role_after": "viewer",
+                "outcome": "allow",
+                "approval_id": "",
+                "session_id": f"sess-slow-{hop}",
+                "correlation_id": f"flow-slow-{hop}",
+            })
+            l4[eid] = "malicious_slow_and_low"
+        families["slow_and_low"] = (b4, {"synthetic": True, "changes": []}, l4, [["portal", "catalog"]])
+
+        # 5. Expired grants (approval_id outside valid_until_utc)
+        b5, l5, t5 = _benign_stream("exp", [("portal", "identity")])
+        exp_appr = {
+            "synthetic": True,
+            "changes": [{
+                "approval_id": "appr-expired-1",
+                "approved_by": "sec-admin",
+                "subject": "exp-mal",
+                "operation": "grant_role",
+                "role": "operator",
+                "scope": ["identity"],
+                "valid_from_utc": (base_time - datetime.timedelta(hours=3)).isoformat(),
+                "valid_until_utc": (base_time - datetime.timedelta(hours=1)).isoformat(),
+            }],
+        }
+        t5 += datetime.timedelta(seconds=5)
+        b5.append({
+            "event_id": "exp-a-0",
+            "event_time_utc": t5.isoformat(),
+            "received_time_utc": t5.isoformat(),
+            "source_clock_offset_ms": 0,
+            "actor": "exp-mal",
+            "source_service": "admin-console",
+            "target_service": "identity",
+            "action": "role_change",
+            "role_before": "viewer",
+            "role_after": "operator",
+            "outcome": "allow",
+            "approval_id": "appr-expired-1",
+            "session_id": "sess-exp",
+            "correlation_id": "flow-exp",
+        })
+        l5["exp-a-0"] = "malicious_expired_grant"
+        families["expired_grants"] = (b5, exp_appr, l5, [["portal", "identity"]])
+
+        # 6. Clock skew + out-of-order delivery
+        b6, l6, t6 = _benign_stream("skew", [("portal", "identity"), ("portal", "catalog")], skew_range_ms=2000)
+        t_rc = t6 + datetime.timedelta(seconds=2)
+        t_rd = t6 + datetime.timedelta(seconds=10)
+        # Emit read first in receipt order, then role_change with clock offset
+        b6.append({
+            "event_id": "skew-a-rd",
+            "event_time_utc": t_rd.isoformat(),
+            "received_time_utc": t_rd.isoformat(),
+            "source_clock_offset_ms": 0,
+            "actor": "skew-mal",
+            "source_service": "portal",
+            "target_service": "identity",
+            "action": "read",
+            "role_before": "operator",
+            "role_after": "operator",
+            "outcome": "allow",
+            "approval_id": "",
+            "session_id": "sess-skew",
+            "correlation_id": "flow-skew",
+        })
+        b6.append({
+            "event_id": "skew-a-rc",
+            "event_time_utc": (t_rc + datetime.timedelta(milliseconds=1500)).isoformat(),
+            "received_time_utc": (t_rd + datetime.timedelta(seconds=1)).isoformat(),
+            "source_clock_offset_ms": 1500,
+            "actor": "skew-mal",
+            "source_service": "admin-console",
+            "target_service": "identity",
+            "action": "role_change",
+            "role_before": "viewer",
+            "role_after": "operator",
+            "outcome": "allow",
+            "approval_id": "",
+            "session_id": "sess-skew",
+            "correlation_id": "flow-skew",
+        })
+        l6["skew-a-rd"] = "review_after_role_change"
+        l6["skew-a-rc"] = "malicious_skewed_role_change"
+        families["clock_skew"] = (b6, {"synthetic": True, "changes": []}, l6, [["portal", "identity"], ["portal", "catalog"]])
+
+        return families

@@ -30,8 +30,8 @@ This document outlines the assets, adversary models, trust boundaries, assumptio
 | **Forward Secrecy Loss** | Ephemeral KEM exchange; immediate deletion of ephemeral keys | `tests/unit/test_suites.py` |
 | **Network Loss / Chunk Forgery** | 16 KiB chunking + Reed-Solomon FEC + keyed HMAC-SHA256 chunk & whole-message tags | `tests/property/test_fec_and_delivery.py` |
 | **Revocation TOCTOU Race** | Advisory file lock synchronization on every operation; use-time check | `tests/adversarial/test_adversarial_suite.py` |
-| **State-Dir Tampering** | HMAC-SHA256 with keys isolated in `TRACK4_KEY_DIR`; load fails closed on mismatch | `tests/adapter/test_adapter_adversarial.py` |
-| **Log Forgery / Tail Truncation** | Canonical JSONL, SHA-256 hash chains, ML-DSA-65 signatures, periodic + terminal Merkle checkpoints | `tests/unit/test_audit_log.py` |
+| **State-Dir Tampering & Rollback** | HMAC-SHA256 + `.head.json` anti-rollback head isolated in `TRACK4_KEY_DIR`; fail-closed `integrity_violation` | `tests/adapter/test_core_security_fixes.py` & `tests/adversarial/test_redteam_regressions.py` |
+| **Log Forgery / Tail Truncation** | Canonical JSONL, SHA-256 hash chains, ML-DSA-65 / HMAC verification (`verify-log --mode signed|hmac`) | `tests/unit/test_audit_log.py` |
 | **Lateral Movement** | Graph analysis grouping unexpected denied edges into candidate sequences | `tests/unit/test_practice_golden.py` |
 
 ## 5. Exclusions & Honest Residual Risks

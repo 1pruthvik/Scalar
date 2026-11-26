@@ -1,4 +1,4 @@
-"""Append-only audit log with cryptographic hash-chaining and HMAC verification."""
+"""Append-only audit log with cryptographic hash-chaining, HMAC verification, and first-write request_id authority."""
 import datetime
 import hashlib
 import hmac
@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
 
-from trustledger.core.store import GENESIS_HASH, IntegrityError, canonical_json_bytes
+from trustledger.core.store import GENESIS_HASH, IntegrityError, canonical_json_bytes, ct_equal
 
 
 class AuditLog:
@@ -74,7 +74,7 @@ class AuditLog:
         if rec.get("seq") != expected_seq:
             raise IntegrityError(f"Audit sequence gap: expected {expected_seq}, got {rec.get('seq')}")
         prev_hash = str(rec.get("prev_hash", ""))
-        if not hmac.compare_digest(prev_hash, expected_prev_hash):
+        if not ct_equal(prev_hash, expected_prev_hash):
             raise IntegrityError(f"Audit chain break at seq {expected_seq}")
 
         core_keys = ("actor", "asset", "decision", "op", "prev_hash", "reason_code", "request_id", "seq", "timestamp")
@@ -85,15 +85,29 @@ class AuditLog:
         hasher.update(canonical_json_bytes(record_core))
         expected_hash = hasher.hexdigest()
         recorded_hash = str(rec.get("record_hash", ""))
-        if not hmac.compare_digest(recorded_hash, expected_hash):
+        if not ct_equal(recorded_hash, expected_hash):
             raise IntegrityError("Audit record hash mismatch.")
 
         expected_mac = hmac.new(k_audit, recorded_hash.encode("ascii"), hashlib.sha256).hexdigest()
         recorded_mac = str(rec.get("mac", ""))
-        if not hmac.compare_digest(recorded_mac, expected_mac):
+        if not ct_equal(recorded_mac, expected_mac):
             raise IntegrityError("Audit record MAC verification failed.")
 
         return recorded_hash
+
+    def verify_chain(
+        self,
+        k_audit: bytes,
+        expected_last_seq: Optional[int] = None,
+        expected_last_hash: Optional[str] = None,
+    ) -> None:
+        """Verify full hash-chain continuity and HMACs without searching for a specific request."""
+        self.find_request(
+            request_id="",
+            k_audit=k_audit,
+            expected_last_seq=expected_last_seq,
+            expected_last_hash=expected_last_hash,
+        )
 
     def find_request(
         self,
@@ -102,15 +116,17 @@ class AuditLog:
         expected_last_seq: Optional[int] = None,
         expected_last_hash: Optional[str] = None,
     ) -> Optional[Dict[str, Any]]:
-        """Verify full hash-chain continuity and find matching request_id."""
+        """Verify full hash-chain continuity and return the FIRST authoritative record matching request_id."""
         if not self.audit_path.exists():
+            if expected_last_seq and expected_last_seq > 0:
+                raise IntegrityError("Audit log missing while state expects recorded events.")
             return None
         with open(self.audit_path, "r", encoding="utf-8") as f:
             lines = f.readlines()
 
         expected_seq = 1
         expected_prev = GENESIS_HASH
-        found: Optional[Dict[str, Any]] = None
+        first_match: Optional[Dict[str, Any]] = None
 
         for line in lines:
             stripped = line.strip()
@@ -123,13 +139,15 @@ class AuditLog:
             if k_audit is not None:
                 expected_prev = self._verify_record(rec, k_audit, expected_seq, expected_prev)
                 expected_seq += 1
-            if rec.get("request_id") == request_id:
-                found = rec
+            if request_id and first_match is None:
+                rec_req_id = rec.get("request_id")
+                if isinstance(rec_req_id, str) and ct_equal(rec_req_id, request_id):
+                    first_match = rec
 
         if k_audit is not None:
             if expected_last_seq is not None and (expected_seq - 1) != expected_last_seq:
                 raise IntegrityError("Audit log truncated or out of sync with state last_seq.")
-            if expected_last_hash is not None and not hmac.compare_digest(expected_prev, expected_last_hash):
+            if expected_last_hash is not None and not ct_equal(expected_prev, expected_last_hash):
                 raise IntegrityError("Audit log tail hash does not match state last_hash.")
 
-        return found
+        return first_match

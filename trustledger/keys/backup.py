@@ -61,6 +61,13 @@ class BackupManager:
         self.counter_path = Path(counter_path) if counter_path is not None else None
         self.last_restored_counter = self._load_counter()
 
+    def restore_to_store(self, bundle: Dict[str, Any], key_store: Any) -> List[Dict[str, Any]]:
+        """Verify backup integrity first; only load into key_store if all checks pass."""
+        records = self.verify_and_restore(bundle)
+        for rec in records:
+            key_store.load_verified_record(rec)
+        return records
+
     def _load_counter(self) -> int:
         if self.counter_path is not None and self.counter_path.exists():
             data = json.loads(self.counter_path.read_text(encoding="utf-8"))

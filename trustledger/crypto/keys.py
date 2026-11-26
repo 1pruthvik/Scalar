@@ -88,7 +88,7 @@ class TrustedPeerStore:
         actual_fp = compute_fingerprint(
             dsa_pk + (ed_pk if suite == CipherSuite.SUITE_HYBRID and ed_pk else b"")
         )
-        if not hmac.compare_digest(actual_fp, expected_fp):
+        if not hmac.compare_digest(actual_fp.encode("utf-8"), expected_fp.encode("utf-8")):
             raise ValueError(f"Peer '{peer_id}' public key fingerprint mismatch (untrusted key)")
         return actual_fp
 

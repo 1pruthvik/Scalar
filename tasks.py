@@ -33,6 +33,64 @@ def task_bench() -> int:
     return run_cmd([sys.executable, "-m", "bench.benchmark"])
 
 
+def task_metrics() -> int:
+    """Run benchmark + evaluation and emit unified build/metrics-summary.md."""
+    import json
+
+    if task_bench() != 0:
+        return 1
+    if task_eval() != 0:
+        return 1
+
+    build_dir = Path("build")
+    bench_data = json.loads((build_dir / "bench-metrics.json").read_text(encoding="utf-8"))
+    eval_data = json.loads((build_dir / "eval-metrics.json").read_text(encoding="utf-8"))
+    prac = eval_data.get("practice_dataset", {})
+
+    lines = [
+        "# TrustLedger Measured Metrics Summary",
+        "",
+        f"Environment: Python {eval_data.get('python_version')} on {eval_data.get('platform')} ({eval_data.get('cpu_count')} CPUs)",
+        "",
+        "## Benchmark (`python -m bench.benchmark`)",
+        "",
+        "| Metric | Value |",
+        "|---|---|",
+    ]
+    for k, v in bench_data.items():
+        if isinstance(v, (int, float, str)):
+            lines.append(f"| `{k}` | {v} |")
+
+    lines.extend([
+        "",
+        "## Detector Evaluation (`python -m eval.evaluate`)",
+        "",
+        "| Suite | Precision | Recall | F1 | False Alerts / 1k | Median Event TTA (ms) | Median Proc Latency (ms) |",
+        "|---|---|---|---|---|---|---|",
+        (
+            f"| 10-seed synthetic | {eval_data.get('mean_precision')} | {eval_data.get('mean_recall')} | "
+            f"{eval_data.get('mean_f1')} | {eval_data.get('mean_false_alerts_per_1000')} | "
+            f"{eval_data.get('median_event_time_tta_ms')} | {eval_data.get('median_processing_latency_ms')} |"
+        ),
+        (
+            f"| `fixtures/practice` (22 events) | {prac.get('precision')} | {prac.get('recall')} | "
+            f"{prac.get('f1')} | {prac.get('false_alerts_per_1000')} | "
+            f"{prac.get('median_event_time_tta_ms')} | {prac.get('median_processing_latency_ms')} |"
+        ),
+    ])
+    for fam, m in eval_data.get("heldout_families", {}).items():
+        lines.append(
+            f"| Held-out: `{fam}` | {m.get('precision')} | {m.get('recall')} | {m.get('f1')} | "
+            f"{m.get('false_alerts_per_1000')} | {m.get('median_event_time_tta_ms')} | {m.get('median_processing_latency_ms')} |"
+        )
+
+    summary_path = build_dir / "metrics-summary.md"
+    summary_text = "\n".join(lines) + "\n"
+    summary_path.write_text(summary_text, encoding="utf-8")
+    print(f"\nWrote {summary_path}:\n{summary_text}")
+    return 0
+
+
 def task_demo() -> int:
     return run_cmd([sys.executable, "-m", "demo.demo"])
 
@@ -97,6 +155,7 @@ TASKS = {
     "test": task_test,
     "eval": task_eval,
     "bench": task_bench,
+    "metrics": task_metrics,
     "demo": task_demo,
     "ui": task_ui,
     "lint": task_lint,

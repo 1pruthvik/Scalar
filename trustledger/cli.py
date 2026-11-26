@@ -1,11 +1,12 @@
 """TrustLedger Unified Command-Line Interface."""
 import argparse
 import json
+import os
 import subprocess  # nosec B404 - used only for fixed-argv internal selftest
 import sys
 from pathlib import Path
 
-from trustledger.audit.verifier import verify_log
+from trustledger.audit.verifier import verify_hmac_log, verify_log
 from trustledger.detect.engine import DetectionPipeline
 
 
@@ -15,15 +16,27 @@ def cmd_verify_log(args: argparse.Namespace) -> int:
         print(f"Error: Log file not found at {log_path}", file=sys.stderr)
         return 1
 
-    if args.pubkey:
-        pk = Path(args.pubkey).read_bytes()
-    elif args.pubkey_hex:
-        pk = bytes.fromhex(args.pubkey_hex)
+    if getattr(args, "mode", "signed") == "hmac":
+        state_dir_val = getattr(args, "state_dir", None) or os.environ.get("TRACK4_STATE_DIR")
+        if not state_dir_val:
+            print("Error: --state-dir (or TRACK4_STATE_DIR) is required for --mode hmac", file=sys.stderr)
+            return 1
+        key_dir_val = getattr(args, "key_dir", None) or os.environ.get("TRACK4_KEY_DIR")
+        passed, reason, entry = verify_hmac_log(
+            log_path,
+            state_dir=Path(state_dir_val),
+            key_dir=Path(key_dir_val) if key_dir_val else None,
+        )
     else:
-        print("Error: Either --pubkey or --pubkey-hex is required", file=sys.stderr)
-        return 1
+        if args.pubkey:
+            pk = Path(args.pubkey).read_bytes()
+        elif args.pubkey_hex:
+            pk = bytes.fromhex(args.pubkey_hex)
+        else:
+            print("Error: Either --pubkey or --pubkey-hex is required in signed mode", file=sys.stderr)
+            return 1
+        passed, reason, entry = verify_log(log_path, pk)
 
-    passed, reason, entry = verify_log(log_path, pk)
     if passed:
         print(f"PASS: Log integrity verified successfully: {reason}")
         return 0
@@ -92,8 +105,11 @@ def main(argv: list[str] | None = None) -> int:
 
     p_verify = subparsers.add_parser("verify-log", help="Offline tamper-evident audit log verifier")
     p_verify.add_argument("log_path", help="Path to audit.log file")
-    p_verify.add_argument("--pubkey", help="Path to raw public key file")
-    p_verify.add_argument("--pubkey-hex", help="Hex string of signer public key")
+    p_verify.add_argument("--mode", choices=["signed", "hmac"], default="signed", help="Verification mode: ML-DSA signed or adapter HMAC")
+    p_verify.add_argument("--pubkey", help="Path to raw public key file (signed mode)")
+    p_verify.add_argument("--pubkey-hex", help="Hex string of signer public key (signed mode)")
+    p_verify.add_argument("--state-dir", help="State directory containing state.json (hmac mode)")
+    p_verify.add_argument("--key-dir", help="Private key directory containing .head.json / master.key (hmac mode)")
     p_verify.set_defaults(func=cmd_verify_log)
 
     p_detect = subparsers.add_parser("detect", help="Behavioral log-based anomaly detector")
