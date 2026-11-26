@@ -1,0 +1,50 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "trustledger"
+version = "1.0.0"
+description = "TrustLedger: Post-Quantum Cryptographic Trust, Identity, Audit and Log-Based Detection"
+authors = [{ name = "DevForge Team" }]
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "pqcrypto==0.4.0",
+    "cryptography>=43.0.0",
+    "reedsolo>=1.7.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0.0",
+    "pytest-timeout>=2.3.0",
+    "pytest-xdist>=3.5.0",
+    "hypothesis>=6.100.0",
+    "ruff>=0.4.0",
+    "mypy>=1.10.0",
+    "bandit>=1.7.8",
+    "pip-audit>=2.7.3",
+    "reportlab>=4.1.0",
+]
+
+[project.scripts]
+trustledger = "trustledger.cli:main"
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+warn_return_any = true
+warn_unused_configs = true
+disallow_untyped_defs = true
+disallow_incomplete_defs = true
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+minversion = "7.0"
+addopts = "-q --timeout=30"
+testpaths = ["tests"]
